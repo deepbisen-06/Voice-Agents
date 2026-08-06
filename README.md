@@ -1,278 +1,193 @@
-# Voice Agent Starter — Powered by Murf Falcon
+# 🎙️ Voice Agents — Real-Time Conversational AI Assistant
 
-Build a production voice AI agent in 5 minutes. Powered by the fastest TTS on the market - swap the system prompt to build anything from customer support to language tutors.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![LiveKit](https://img.shields.io/badge/Transport-LiveKit_WebRTC-002CF2?logo=livekit&logoColor=white)](https://docs.livekit.io)
+[![Murf Falcon](https://img.shields.io/badge/TTS-Murf_Falcon-6366F1)](https://murf.ai)
+[![Deepgram](https://img.shields.io/badge/STT-Deepgram_Nova--3-13EF95)](https://deepgram.com)
+[![Google Gemini](https://img.shields.io/badge/LLM-Google_Gemini-8E75B2?logo=google&logoColor=white)](https://ai.google.dev)
+[![Next.js](https://img.shields.io/badge/Frontend-Next.js_15-000000?logo=next.js&logoColor=white)](https://nextjs.org)
+[![Python](https://img.shields.io/badge/Backend-Python_3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![Murf Falcon](https://img.shields.io/badge/TTS-Murf%20Falcon-6366F1)](https://murf.ai/api/docs/text-to-speech/streaming) [![LiveKit](https://img.shields.io/badge/Transport-LiveKit-002cf2)](https://docs.livekit.io) [![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?logo=typescript&logoColor=white)](https://www.typescriptlang.org/) [![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-
----
-
-## Why Murf Falcon
-
-- **55ms model latency** - fastest production TTS
-- **130ms time-to-first-audio** across 10+ global regions
-- **$0.01/1000 characters** - up to 10x cheaper than alternatives
-- **150+ voices** across 35+ languages
-- **99.38% pronunciation accuracy**
+**Voice Agents** is a production-ready, ultra-low-latency real-time conversational AI voice agent. Built on top of **LiveKit WebRTC**, **Deepgram Nova-3 STT**, **Google Gemini LLM**, and **Murf AI Falcon TTS**, this agent enables human-like natural voice conversations with sub-second response times.
 
 ---
 
-## Architecture
+## 🏗️ System Architecture & Flow Diagram
+
+The Voice Agent relies on a full-duplex WebRTC pipeline. Audio frames stream continuously between the client browser and the LiveKit server, which proxies them to the Python backend agent for real-time speech processing and response generation.
 
 ```mermaid
-flowchart LR
-    A[🎙️ User speaks] -->|audio| B[Deepgram STT]
-    B -->|text| C[LLM]
-    C -->|response text| D[Murf Falcon TTS]
-    D -->|audio| E[LiveKit]
-    E -->|stream| F[🔊 User hears]
+flowchart TB
+    subgraph Client_Side ["📱 Client Layer"]
+        UI["React / Next.js Frontend\n(LiveKit Web SDK)"]
+        Microphone["🎙️ User Microphone Input"]
+        Speaker["🔊 User Audio Output"]
+    end
 
-    style A fill:#444441,stroke:#888780,color:#fff
-    style B fill:#185FA5,stroke:#85B7EB,color:#fff
-    style C fill:#534AB7,stroke:#AFA9EC,color:#fff
-    style D fill:#0F6E56,stroke:#5DCAA5,color:#fff
-    style E fill:#D85A30,stroke:#F0997B,color:#fff
-    style F fill:#444441,stroke:#888780,color:#fff
+    subgraph Transport_Layer ["⚡ LiveKit WebRTC Transport"]
+        LKServer["LiveKit Server\n(Port 7880 / 7881 / 7882)"]
+        TokenAPI["Next.js API Route\n(/api/token)"]
+    end
+
+    subgraph Agent_Pipeline ["🤖 Python Voice Agent Backend"]
+        VAD["Silero VAD & Multilingual\nTurn Detector"]
+        STT["Deepgram Nova-3 STT\n(Speech-to-Text)"]
+        LLM["Google Gemini LLM\n(Brain & Reasoning)"]
+        TTS["Murf Falcon TTS\n(Text-to-Speech Streaming)"]
+        NoiseCancel["Noise Cancellation\n(BVC Filter)"]
+    end
+
+    %% Client Connection Flow
+    UI -->|1. Request Access Token| TokenAPI
+    TokenAPI -->|2. Return JWT Token| UI
+    UI <-->|3. Establish WebRTC Peer Connection| LKServer
+
+    %% Audio Flow
+    Microphone -->|Audio Stream| LKServer
+    LKServer -->|Audio Frames| NoiseCancel
+    NoiseCancel --> VAD
+    VAD -->|Active Speech| STT
+    STT -->|Transcribed Text| LLM
+    LLM -->|Streamed Response Text| TTS
+    TTS -->|Synthesized PCM Audio| LKServer
+    LKServer -->|Sub-second Audio Stream| Speaker
+
+    %% Styling
+    style Client_Side fill:#1f2937,stroke:#374151,color:#fff
+    style Transport_Layer fill:#1e1b4b,stroke:#4338ca,color:#fff
+    style Agent_Pipeline fill:#064e3b,stroke:#059669,color:#fff
+    style UI fill:#3b82f6,stroke:#60a5fa,color:#fff
+    style LKServer fill:#6366f1,stroke:#818cf8,color:#fff
+    style STT fill:#10b981,stroke:#34d399,color:#fff
+    style LLM fill:#8b5cf6,stroke:#a78bfa,color:#fff
+    style TTS fill:#ec4899,stroke:#f472b6,color:#fff
 ```
 
 ---
 
-## Quickstart
+## 🔄 End-to-End Execution Workflow
+
+1. **Authentication & Room Creation**:
+   - The user opens the Next.js frontend (`http://localhost:3000`).
+   - The client fetches a JWT token from `/api/token`, which grants permission to join a LiveKit room.
+   - The client connects via WebRTC to the local or cloud LiveKit Server (`ws://127.0.0.1:7880`).
+
+2. **Agent Dispatch & Room Joining**:
+   - The LiveKit Server dispatches a job event to the running Python agent server.
+   - The Python agent connects to the room as an active audio participant (`my-agent`).
+
+3. **Audio Capture & Speech Recognition (STT)**:
+   - User speaks into the microphone; audio PCM frames stream over WebRTC.
+   - **Silero VAD** detects speech presence and filters ambient background noise via BVC noise cancellation.
+   - Speech streams directly into **Deepgram Nova-3**, returning real-time text transcriptions.
+
+4. **Conversational Intelligence (LLM)**:
+   - Transcribed text is fed into **Google Gemini** (`gemini-3.5-flash-lite`) along with the system persona prompt.
+   - Gemini streams tokens back preemptively as it formulates its response.
+
+5. **Voice Synthesis (TTS)**:
+   - **Murf AI Falcon TTS** (`hi-IN-pooja` / English/Hindi voices) consumes LLM text chunks and streams natural, expressive audio frames.
+   - Sentence tokenization guarantees minimal time-to-first-audio (TTFA).
+
+6. **WebRTC Playback**:
+   - Synthesized audio streams back through LiveKit Server to the user's browser for smooth playback with sub-second latency.
+
+---
+
+## 🛠️ Tech Stack & Services
+
+| Layer | Component / Provider | Description |
+| :--- | :--- | :--- |
+| **Transport** | [LiveKit Server](https://livekit.io) | Low-latency WebRTC infrastructure for audio/video |
+| **Frontend** | [Next.js 15](https://nextjs.org) + TypeScript | React UI with Tailwind CSS and `@livekit/components-react` |
+| **Backend** | Python 3.10+ & [`uv`](https://docs.astral.sh/uv/) | LiveKit Agents Framework running async audio pipeline |
+| **STT** | [Deepgram Nova-3](https://deepgram.com) | Real-time speech-to-text transcription |
+| **LLM** | [Google Gemini](https://ai.google.dev) | Conversational brain (`gemini-3.5-flash-lite`) |
+| **TTS** | [Murf AI Falcon](https://murf.ai) | Ultra-fast, human-like voice synthesis (`hi-IN-pooja`) |
+| **VAD** | Silero VAD + LiveKit Turn Detector | Precise voice activity and turn-taking management |
+
+---
+
+## ⚡ Quickstart & Setup Guide
 
 ### Prerequisites
 
-- **Python** 3.10+
-- **[uv](https://docs.astral.sh/uv/)** - fast Python package manager
-  ```bash
-  # macOS/Linux
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  # Windows (PowerShell)
+- **Python** 3.10 or higher
+- **uv** (Fast Python package installer):
+  ```powershell
   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
   ```
-- **Node.js** 18+
-- **pnpm** — fast Node package manager
+- **Node.js** 18+ & **pnpm**:
   ```bash
   npm install -g pnpm
   ```
-- A [LiveKit](https://cloud.livekit.io/) project (free tier available)
+- **LiveKit Server CLI** (or binary for local development)
 
-### Step 1: Clone the repo
+---
 
-```bash
-git clone https://github.com/murf-ai/murf-livekit-starter.git
-cd murf-livekit-starter
+### Step 1: Environment Configuration
+
+Create a `.env.local` file in both `backend/` and `frontend/`.
+
+#### `backend/.env.local`
+```env
+LIVEKIT_URL=ws://127.0.0.1:7880
+LIVEKIT_API_KEY=devkey
+LIVEKIT_API_SECRET=secret
+
+DEEPGRAM_API_KEY=your_deepgram_api_key
+GOOGLE_API_KEY=your_google_gemini_api_key
+MURF_API_KEY=your_murf_api_key
 ```
 
-### Step 2: Set up environment variables
+#### `frontend/.env.local`
+```env
+LIVEKIT_URL=ws://127.0.0.1:7880
+LIVEKIT_API_KEY=devkey
+LIVEKIT_API_SECRET=secret
+NEXT_PUBLIC_LIVEKIT_URL=ws://127.0.0.1:7880
+```
 
-Create `.env.local` in both `backend/` and `frontend/` (copy from `.env.example` in each). You need:
+---
 
-| Variable                               | Where to get it                                        | Required |
-| -------------------------------------- | ------------------------------------------------------ | -------- |
-| `LIVEKIT_URL`                          | LiveKit Cloud dashboard                                | Yes      |
-| `LIVEKIT_API_KEY`                      | LiveKit Cloud dashboard                                | Yes      |
-| `LIVEKIT_API_SECRET`                   | LiveKit Cloud dashboard                                | Yes      |
-| `MURF_API_KEY`                         | [murf.ai/api/dashboard](https://murf.ai/api/dashboard) | Yes      |
-| `DEEPGRAM_API_KEY`                     | [deepgram.com](https://deepgram.com)                   | Yes      |
-| `GOOGLE_API_KEY` (or `OPENAI_API_KEY`) | Depends on LLM choice                                  | Yes      |
+### Step 2: Start Services
 
-### Step 3: Install backend dependencies
+#### 1️⃣ Start LiveKit Local Server
+Run in root directory:
+```bash
+livekit-server --dev
+```
 
+#### 2️⃣ Run Python Voice Agent
+Navigate to `backend/` directory:
 ```bash
 cd backend
 uv sync
-uv run python src/agent.py download-files
+uv run python src/agent.py dev
 ```
 
-### Step 4: Install frontend dependencies
-
+#### 3️⃣ Launch Frontend Client
+Navigate to `frontend/` directory:
 ```bash
 cd frontend
 pnpm install
+pnpm dev
 ```
 
-### Step 5: Run it
-
-**Option A - All-in-one (from repo root):**
-
-```bash
-# macOS/Linux
-chmod +x start_app.sh
-./start_app.sh
-
-# Windows (PowerShell)
-.\start_app.ps1
-```
-
-**Option B - Separate terminals:**
-
-```bash
-# Terminal 1 — LiveKit Server
-livekit-server --dev
-
-# Terminal 2 — Backend agent
-cd backend && uv run python src/agent.py dev
-
-# Terminal 3 — Frontend
-cd frontend && pnpm dev
-```
-
-Then open **http://localhost:3000** in your browser.
-
-You should now see the voice agent UI. Click **Start talking**, allow microphone access, and speak — the agent will respond with Murf Falcon TTS. Ensure your backend and (if using Option B) LiveKit server are running.
+Open your browser at **[http://localhost:3000](http://localhost:3000)** and click **Connect** to start talking to your Voice Agent!
 
 ---
 
-## Deploy
+## ⚙️ Customizing the Agent
 
-Want to deploy this beyond localhost? You'll need to deploy **two services**: the backend agent and the frontend. Both must use the same LiveKit project.
+To modify your agent's personality, domain knowledge, or voice:
 
-> This is a two-service app — the backend agent and the frontend UI deploy separately. You'll need both running and connected to the same LiveKit project.
-
-### Backend (Python agent) — Deploy to Railway
-
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/tIVCF1?referralCode=cNjn2P&utm_medium=integration&utm_source=template&utm_campaign=generic)
-
-Set these environment variables in Railway:
-
-- `MURF_API_KEY`
-- `DEEPGRAM_API_KEY`
-- `GOOGLE_API_KEY` or `OPENAI_API_KEY`
-- `LIVEKIT_URL`
-- `LIVEKIT_API_KEY`
-- `LIVEKIT_API_SECRET`
-
-The backend runs as a long-lived Python process that connects to LiveKit as an agent. Railway handles this well.
-
-### Frontend (Next.js) — Deploy to Vercel
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/murf-ai/murf-livekit-starter&root-directory=frontend&env=LIVEKIT_URL,LIVEKIT_API_KEY,LIVEKIT_API_SECRET&project-name=murf-voice-agent&repository-name=murf-voice-agent)
-
-Set these environment variables in Vercel:
-
-- `LIVEKIT_URL`
-- `LIVEKIT_API_KEY`
-- `LIVEKIT_API_SECRET`
-- `AGENT_NAME` (optional — for explicit agent dispatch)
-
-The frontend is a standard Next.js app. Point it at the same LiveKit instance your backend agent is connected to.
-
-### Connecting them
-
-The frontend and backend don't call each other directly — they both connect to **LiveKit**, which handles the real-time audio transport.
-
-1. Use the **same** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` on both Railway and Vercel
-2. Set `AGENT_NAME=my-agent` on Vercel — this matches the `agent_name="my-agent"` registered in `backend/src/agent.py`
-3. Verify: Railway logs should show the agent connected to LiveKit. Open your Vercel URL, click **Start talking** — the agent should respond
-
-If the agent doesn't connect, double-check that both services point to the same LiveKit project and that the backend is running (check Railway logs).
+1. **System Persona**: Edit `SYSTEM_PROMPT` in `backend/src/agent.py`.
+2. **Voice Selection**: Update `voice`, `locale`, or `style` in `murf.TTS(...)` inside `backend/src/agent.py`.
+3. **Adding Custom Tools**: Decorate async functions with `@function_tool` to allow the agent to execute real-time actions (e.g. searching databases, looking up weather, calling APIs).
 
 ---
 
-## Change the Use Case
+## 📄 License
 
-The default system prompt makes this a **customer support agent**. You can change the agent’s behavior by editing the prompt.
-
-**Where the prompt lives:** `backend/src/agent.py`- the `SYSTEM_PROMPT` constant (near the top of the file, after the imports). Change that string to change what your voice agent does.
-
-### Example prompts (copy-paste)
-
-**Customer Support (default):**
-
-```
-You are a friendly and efficient customer support agent for a tech company. Help users with account issues, billing questions, and product troubleshooting. Be concise, empathetic, and solution-oriented. If you don't know something, say so honestly and offer to escalate.
-```
-
-**Language Tutor:**
-
-```
-You are a patient and encouraging language tutor helping the user practice conversational Spanish. Speak primarily in Spanish but switch to English to explain grammar or vocabulary when needed. Correct mistakes gently and suggest better phrasing. Keep conversations natural and fun.
-```
-
-**AI Receptionist:**
-
-```
-You are a professional receptionist for a medical clinic. Help callers schedule appointments, answer questions about office hours and services, and take messages for doctors. Be warm but efficient. Ask for the caller's name and reason for calling upfront.
-```
-
-See the Configuration section below for voice, STT, and LLM options.
-
----
-
-## Configuration
-
-### Murf voice
-
-Edit the `tts=murf.TTS(...)` call in `backend/src/agent.py`. Set the `voice` argument to any Murf voice ID. Examples:
-
-- `Anisha` — Indian English (female, default in this starter)
-- `Pooja` — Indian English (female)
-- `Samar` — Indian English (male)
-- `Amara` — US English (female)
-- `Gordon` — US English (male)
-- `Hazel` — UK English (female)
-- `Bertie` — UK English (male)
-
-Browse all voices: [Murf Voice Library](https://murf.ai/api/docs/voices-styles/voice-library).
-
-### STT provider
-
-STT is configured in `backend/src/agent.py` in the `AgentSession(stt=...)` call. The default is Deepgram (`deepgram.STT(model="nova-3")`). You can swap to another LiveKit-compatible STT plugin if needed.
-
-### LLM (Gemini vs OpenAI)
-
-- **Gemini (default):** Set `GOOGLE_API_KEY` and use `llm=google.LLM(model="gemini-3.5-flash-lite")` in `agent.py`.
-- **OpenAI:** Set `OPENAI_API_KEY`, add the OpenAI plugin, and use the corresponding `llm=openai.LLM(...)` in `agent.py`.
-
-### Audio format
-
-Murf Falcon and LiveKit handle audio format internally. For advanced options, see [Murf API docs](https://murf.ai/api/docs) and [LiveKit docs](https://docs.livekit.io).
-
----
-
-## Project Structure
-
-```
-murf-livekit-starter/
-├── backend/                 # Python voice agent (LiveKit Agents + Murf Falcon)
-│   ├── src/
-│   │   └── agent.py         # Agent entrypoint, pipeline (STT/LLM/TTS), system prompt
-│   ├── tests/               # Agent tests
-│   ├── .env.example         # Backend env template
-│   ├── pyproject.toml       # Python deps (uv)
-│   └── railway.toml         # Railway deploy config
-├── frontend/                # Next.js UI for voice sessions
-│   ├── app/
-│   │   ├── page.tsx         # Main page
-│   │   └── api/token/       # LiveKit token endpoint (dev)
-│   ├── components/          # UI (agents-ui, app config, theme)
-│   ├── app-config.ts        # Branding, title, button text, accent
-│   ├── .env.example         # Frontend env template
-│   └── package.json         # Node deps (pnpm)
-├── start_app.sh             # Start LiveKit + backend + frontend (macOS/Linux)
-├── start_app.ps1            # Start LiveKit + backend + frontend (Windows)
-├── README.md                # This file
-```
-
-For deeper documentation on each part, see:
-
-- [Backend Documentation](./backend/README.md) — agent pipeline, voice/LLM/STT configuration, testing, deployment
-- [Frontend Documentation](./frontend/README.md) — UI customization, visualizers, theming, component architecture
-
----
-
-## Links
-
-- [Murf API Docs](https://murf.ai/api/docs)
-- [Murf Voice Library](https://murf.ai/api/docs/voices-styles/voice-library)
-- [LiveKit Docs](https://docs.livekit.io)
-- [Deepgram Docs](https://developers.deepgram.com)
-- [Murf Falcon Benchmarks](https://murf.ai/falcon/benchmarks)
-- [TTS Latency Benchmarker](https://github.com/sahilsgupta/tts-latency-benchmarker) — run your own p50/p95 tests across providers
-- [Murf Discord](https://discord.gg/FbKAy96Sz7)
-- [Murf Startup Incubator](https://murf.ai/api) — 50M free characters for startups
-
----
-
-## License
-
-MIT
+This project is licensed under the [MIT License](LICENSE).
