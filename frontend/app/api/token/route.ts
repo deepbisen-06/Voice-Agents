@@ -20,18 +20,19 @@ export const revalidate = 0;
 
 export async function POST(req: Request) {
   try {
-    if (LIVEKIT_URL === undefined) {
-      throw new Error('LIVEKIT_URL is not defined');
+    if (!LIVEKIT_URL) {
+      throw new Error('LIVEKIT_URL environment variable is not defined');
     }
-    if (API_KEY === undefined) {
-      throw new Error('LIVEKIT_API_KEY is not defined');
+    if (!API_KEY) {
+      throw new Error('LIVEKIT_API_KEY environment variable is not defined');
     }
-    if (API_SECRET === undefined) {
+    if (!API_SECRET) {
       throw new Error('LIVEKIT_API_SECRET is not defined');
     }
 
     // Parse room config from request body (if provided).
     const body = await req.json().catch(() => ({}));
+
     let roomConfig: RoomConfiguration | undefined;
     if (body?.room_config) {
       roomConfig = RoomConfiguration.fromJson(body.room_config, { ignoreUnknownFields: true });
@@ -67,10 +68,14 @@ export async function POST(req: Request) {
     });
     return NextResponse.json(data, { headers });
   } catch (error) {
+    console.error('[API /api/token] Error generating token:', error);
     if (error instanceof Error) {
-      console.error(error);
-      return new NextResponse(error.message, { status: 500 });
+      return NextResponse.json(
+        { error: error.message },
+        { status: 500 }
+      );
     }
+    return NextResponse.json({ error: 'Unknown server error' }, { status: 500 });
   }
 }
 
