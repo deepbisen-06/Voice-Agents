@@ -12,6 +12,34 @@
 
 ---
 
+## 🎓 Day 2 — Personality, Job & Guardrails
+
+**Track**: Learning & Literacy  
+**Identity**: Indian AI Learning Assistant  
+
+### Objectives
+- **Concept Understanding**: Explaining complex academic topics in simple, conversational language.
+- **Practice**: Guiding students through examples, questions, and step-by-step reasoning.
+- **Learning Guidance**: Recommending next steps to build learning confidence.
+
+### Key Capabilities Added
+- **Indian Conversational Persona**: Patient, encouraging, concise, non-judgmental.
+- **Code-Mixed Language Support**: Seamless Hindi, English, and Hinglish mirroring.
+- **Learning & Literacy Guardrails**:
+  - Never shame students for wrong answers.
+  - Refusal of learning disability / medical diagnosis.
+  - Refusal of active exam cheating with constructive alternative learning paths.
+  - Neutral stance on intelligence and outcome guarantees.
+- **Structured Escalation**: Clear redirection when specialized human guidance (teachers, parents, professionals) is needed.
+- **Spoken First-Turn Greeting**: Automatic audio introduction on connection.
+
+### Verification & Testing
+- **Greeting**: PASS
+- **Code-Mixed Conversation**: PASS
+- **Guardrails & Red Team Suite**: PASS (See [RED_TEAM.md](file:///c:/Users/Sunit/OneDrive/Documents/Projects/1st%20day%20murf/murf-livekit-starter/RED_TEAM.md))
+- **Murf Falcon Voice**: PASS (`hi-IN-pooja`)
+
+
 ## 🏗️ System Architecture & Flow Diagram
 
 The Voice Agent relies on a full-duplex WebRTC pipeline. Audio frames stream continuously between the client browser and the LiveKit server, which proxies them to the Python backend agent for real-time speech processing and response generation.
