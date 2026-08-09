@@ -123,3 +123,45 @@ export function getSandboxTokenSource(appConfig: AppConfig) {
     }
   });
 }
+
+/**
+ * Get persistent token source with edubuddy_user_id stored in browser localStorage
+ */
+export function getEduBuddyTokenSource(appConfig: AppConfig) {
+  return TokenSource.custom(async () => {
+    let userId = typeof window !== 'undefined' ? localStorage.getItem('edubuddy_user_id') : null;
+    if (!userId) {
+      userId = `edubuddy_user_${Math.random().toString(36).substring(2, 10)}`;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('edubuddy_user_id', userId);
+      }
+    }
+
+    const endpoint = typeof process.env.NEXT_PUBLIC_CONN_DETAILS_ENDPOINT === 'string'
+      ? process.env.NEXT_PUBLIC_CONN_DETAILS_ENDPOINT
+      : '/api/token';
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          user_id: userId,
+          room_config: appConfig.agentName
+            ? { agents: [{ agentName: appConfig.agentName }] }
+            : undefined,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Token request failed: ${res.statusText}`);
+      }
+      return await res.json();
+    } catch (error) {
+      console.error('[EduBuddy] TokenSource error:', error);
+      throw error;
+    }
+  });
+}
+

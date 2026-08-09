@@ -44,10 +44,15 @@ export async function POST(req: Request) {
       );
     }
       
-    // Generate participant token
+    // Use persistent user_id sent from browser localStorage or fallback
+    const userId =
+      body?.user_id ||
+      body?.userId ||
+      `edubuddy_user_${Math.floor(Math.random() * 1000000)}`;
+
     const participantName = 'user';
-    const participantIdentity = `voice_assistant_user_${Math.floor(Math.random() * 10_000)}`;
-    const roomName = `voice_assistant_room_${Math.floor(Math.random() * 10_000)}`;
+    const participantIdentity = userId;
+    const roomName = `edubuddy_room_${Math.floor(Math.random() * 10000)}`;
 
     const participantToken = await createParticipantToken(
       { identity: participantIdentity, name: participantName },

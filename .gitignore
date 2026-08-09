@@ -4,4 +4,7 @@
 .DS_Store
 *.exe
 livekit-server.exe
+*.sqlite
+*.db
+
 
