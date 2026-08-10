@@ -5,6 +5,7 @@ import { useTheme } from 'next-themes';
 import { ConnectionState } from 'livekit-client';
 import {
   useAgent,
+  useChat,
   useLocalParticipant,
   useSessionContext,
   useSessionMessages,
@@ -35,6 +36,8 @@ import {
   Info,
   CheckCircle2,
   Sparkle,
+  Send,
+  Check,
 } from 'lucide-react';
 import type { AppConfig } from '@/app-config';
 import { AgentAudioVisualizerBar } from '@/components/agents-ui/agent-audio-visualizer-bar';
@@ -54,6 +57,7 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
   const { state: agentState } = agent;
   const { state: vaState, audioTrack } = useVoiceAssistant();
   const { messages } = useSessionMessages(session);
+  const { send: sendChatMessage, isSending: isSendingChat } = useChat();
   const { localParticipant } = useLocalParticipant();
   const { resolvedTheme, setTheme } = useTheme();
 
@@ -66,6 +70,7 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
   const [activeLanguage, setActiveLanguage] = useState<'English' | 'हिन्दी' | 'Hinglish'>('Hinglish');
   const [activeMobileTab, setActiveMobileTab] = useState<'voice' | 'transcript'>('voice');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [chatInputText, setChatInputText] = useState('');
 
   const wasConnectedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -201,14 +206,36 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  // Handle sending text chat message via LiveKit useChat hook
+  const handleSendChatMessage = useCallback(
+    async (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+      const text = chatInputText.trim();
+      if (!text || !isConnected) return;
+
+      setChatInputText('');
+      try {
+        if (sendChatMessage) {
+          await sendChatMessage(text);
+        }
+      } catch (err) {
+        console.error('[EduBuddy] Failed to send chat message:', err);
+      }
+    },
+    [chatInputText, isConnected, sendChatMessage]
+  );
+
   // Agent State Determination
   const effectiveAgentState = (agentState || vaState) as string | undefined;
 
   const isStateSpeaking =
-    isConnected && (effectiveAgentState === 'speaking' || effectiveAgentState === 'thinking');
+    isConnected && effectiveAgentState === 'speaking';
+
+  const isStateToolCalling =
+    isConnected && (effectiveAgentState === 'thinking' || effectiveAgentState === 'tool_calling');
 
   const isStateListening =
-    isConnected && !isStateSpeaking;
+    isConnected && !isStateSpeaking && !isStateToolCalling;
 
   const isStateConnecting =
     connectionState === ConnectionState.Connecting || isStarting;
@@ -798,6 +825,31 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
                   </div>
                 )}
 
+                {/* 4. TOOL CALLING STATE */}
+                {isStateToolCalling && (
+                  <div className="flex flex-col items-center space-y-5 animate-in fade-in duration-300">
+                    <div className="relative flex items-center justify-center">
+                      <div className="absolute -inset-8 rounded-full bg-amber-500/25 blur-3xl animate-pulse" />
+                      <div className="relative size-40 sm:size-44 rounded-full bg-gradient-to-tr from-purple-700 via-indigo-600 to-amber-500 flex flex-col items-center justify-center text-white shadow-2xl ring-4 ring-amber-500/40 p-4">
+                        <Zap className="size-14 stroke-[1.75] animate-bounce text-amber-300" />
+                        <span className="text-[10px] font-bold tracking-widest uppercase opacity-90 pt-2">
+                          Executing Tool
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="font-extrabold text-2xl text-purple-600 dark:text-purple-400 tracking-tight flex items-center justify-center gap-2">
+                        <Zap className="size-6 text-amber-500 animate-pulse" />
+                        EduBuddy is checking that for you...
+                      </h3>
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium">
+                        ⚡ Finding exercise or evaluating your answer...
+                      </p>
+                    </div>
+                  </div>
+                )}
+
               </div>
 
               {/* Panel Footer */}
@@ -848,7 +900,7 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
               {/* Messages list */}
               <div
                 ref={scrollRef}
-                className="flex-1 overflow-y-auto py-4 space-y-4 pr-1 text-xs [scrollbar-width:thin]"
+                className="flex-1 overflow-y-auto py-3 space-y-3.5 pr-1 text-xs [scrollbar-width:thin]"
               >
                 {messages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-3 text-muted-foreground">
@@ -860,7 +912,7 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
                         Your conversation will appear here
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed font-medium">
-                        Start speaking with EduBuddy to begin learning.
+                        Speak or type your question below to begin learning.
                       </p>
                     </div>
                   </div>
@@ -872,11 +924,26 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
                       minute: '2-digit',
                     });
 
+                    const rawText = msg.message || '';
+                    const isToolOutput = !isUser && (
+                      rawText.includes('ex_') ||
+                      rawText.includes('fetch_next_exercise') ||
+                      rawText.includes('score_spoken_answer') ||
+                      rawText.includes('score_percentage') ||
+                      rawText.includes('dataset_version')
+                    );
+                    const isError = !isUser && (
+                      rawText.includes('Traceback') ||
+                      rawText.includes('SQLite error') ||
+                      rawText.includes('DatabaseError') ||
+                      rawText.includes('exception')
+                    );
+
                     return (
                       <div
                         key={msg.id}
                         className={cn(
-                          'flex flex-col space-y-1.5 max-w-[92%] animate-in fade-in slide-in-from-bottom-2 duration-200',
+                          'flex flex-col space-y-1 max-w-[92%] animate-in fade-in slide-in-from-bottom-2 duration-200',
                           isUser ? 'ml-auto items-end' : 'mr-auto items-start'
                         )}
                       >
@@ -895,15 +962,33 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
                           <span className="text-[9px] opacity-70 font-normal">• {timeFormatted}</span>
                         </div>
 
+                        {/* Inline Tool Execution Indicator Badge */}
+                        {isToolOutput && (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 text-[10px] font-extrabold uppercase tracking-wider mb-1">
+                            <Zap className="size-3 text-amber-500 animate-pulse" />
+                            <span>✓ Exercise tool active</span>
+                          </div>
+                        )}
+
+                        {/* Message Content Bubble */}
                         <div
                           className={cn(
                             'p-3.5 rounded-2xl text-xs leading-relaxed shadow-xs',
                             isUser
                               ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-tr-xs font-medium'
+                              : isError
+                              ? 'bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 rounded-tl-xs'
                               : 'bg-slate-100 dark:bg-zinc-800 text-slate-900 dark:text-slate-100 rounded-tl-xs border border-slate-200/80 dark:border-zinc-700/80'
                           )}
                         >
-                          {msg.message}
+                          {isError ? (
+                            <div className="flex items-center gap-2 font-medium">
+                              <Info className="size-4 shrink-0 text-rose-500" />
+                              <span>EduBuddy is having trouble reaching the learning database right now. Let's try another exercise.</span>
+                            </div>
+                          ) : (
+                            msg.message
+                          )}
                         </div>
                       </div>
                     );
@@ -911,12 +996,41 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
                 )}
               </div>
 
-              <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between text-[11px] text-muted-foreground font-medium shrink-0">
+              {/* Text Message Input at Bottom of Live Transcript Panel */}
+              <form
+                onSubmit={handleSendChatMessage}
+                className="pt-3 border-t border-slate-100 dark:border-zinc-800 flex items-center gap-2 shrink-0"
+              >
+                <input
+                  type="text"
+                  value={chatInputText}
+                  onChange={(e) => setChatInputText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSendChatMessage();
+                    }
+                  }}
+                  placeholder={isConnected ? 'Ask EduBuddy anything...' : 'Connect to send text...'}
+                  disabled={!isConnected || isSendingChat}
+                  className="flex-1 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 disabled:opacity-50 font-medium transition-all"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={!isConnected || !chatInputText.trim() || isSendingChat}
+                  className="rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-bold text-xs px-3.5 py-2 shadow-xs transition-all shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  {isSendingChat ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
+                </Button>
+              </form>
+
+              <div className="pt-2 flex items-center justify-between text-[10px] text-muted-foreground font-medium shrink-0">
                 <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-bold">
                   <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Live Dialogue
+                  Voice + Text Active
                 </span>
-                <span>Auto-scrolling</span>
+                <span>Press Enter to send</span>
               </div>
             </div>
           </div>

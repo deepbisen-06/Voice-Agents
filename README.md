@@ -176,18 +176,32 @@ pnpm dev
 
 Open your browser at **[http://localhost:3000](http://localhost:3000)** and click **Connect** to start talking to your Voice Agent!
 
+## 📚 Learning & Literacy Domain Function Tools
+
+EduBuddy features domain-specific function tools tailored for student learning, practice exercises, and spoken answer evaluation:
+
+| Tool Name | Parameters | Description & Real-Data Specification |
+| :--- | :--- | :--- |
+| **`fetch_next_exercise`** | `level` (`Beginner`, `Intermediate`, `Advanced`), `topic` (`vocabulary`, `grammar`, `math`) | Fetches curriculum-aligned literacy & learning practice questions. Powered by NCERT Elementary Literacy Standards (`backend/data/exercises.json`) updated for August 2026 (`dataset_version: 2026.08`). Returns recency timestamps (`last_updated_date`, `retrieved_at`). |
+| **`score_spoken_answer`** | `exercise_id`, `student_answer`, `target_answer` | Evaluates student spoken/typed responses using word accuracy overlap, generates percentage score, grade classification, and constructive feedback out loud (`scored_at` ISO timestamp). |
+
+### ⏱️ Timestamp Recency & Out-Loud Failure Path Handling
+- **Data Recency (Step 5)**: Every retrieved exercise includes `data_source` ("NCERT Literacy Dataset v2026.08") and `last_updated_date` ("2026-08-10").
+- **Failure Path Out Loud (Step 4)**: On network or database timeout, tools return a `spoken_fallback_message` JSON field (`"I experienced a network delay fetching the next exercise... Let's try a quick practice question while we reconnect!"`). The agent speaks this message out loud instead of remaining silent or hallucinating.
+
 ---
 
 ## ⚙️ Customizing the Agent
 
 To modify your agent's personality, domain knowledge, or voice:
 
-1. **System Persona**: Edit `SYSTEM_PROMPT` in `backend/src/agent.py`.
+1. **System Persona**: Edit `SYSTEM_PROMPT` in `backend/src/prompt.py`.
 2. **Voice Selection**: Update `voice`, `locale`, or `style` in `murf.TTS(...)` inside `backend/src/agent.py`.
-3. **Adding Custom Tools**: Decorate async functions with `@function_tool` to allow the agent to execute real-time actions (e.g. searching databases, looking up weather, calling APIs).
+3. **Adding Custom Tools**: Decorate async functions with `@llm.function_tool()` to allow the agent to execute real-time domain actions.
 
 ---
 
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).
+

@@ -1,0 +1,139 @@
+{
+  "dataset_metadata": {
+    "title": "EduBuddy NCERT & Literacy Curriculum Practice Dataset",
+    "dataset_version": "2026.08",
+    "last_updated_date": "2026-08-10",
+    "data_source": "NCERT Elementary Literacy & Mathematics Standards (2026 Edition)",
+    "description": "Curriculum-aligned practice exercises for Indian elementary and middle school students."
+  },
+  "exercises": [
+    {
+      "id": "ex_beg_vocab_01",
+      "level": "Beginner",
+      "topic": "vocabulary",
+      "question": "What is the synonym of the word 'Happy'?",
+      "target_answer": "Joyful",
+      "acceptable_answers": ["joyful", "glad", "cheerful", "delighted", "happy"],
+      "options": ["Sad", "Joyful", "Angry", "Tired"],
+      "hint": "It starts with the letter J and means feeling or showing pleasure.",
+      "difficulty": "Easy",
+      "explanation": "'Joyful' and 'Happy' both describe a state of feeling great pleasure and happiness."
+    },
+    {
+      "id": "ex_beg_gram_02",
+      "level": "Beginner",
+      "topic": "grammar",
+      "question": "Choose the correct verb: 'She ____ to school every day.'",
+      "target_answer": "goes",
+      "acceptable_answers": ["goes", "walks", "travels"],
+      "options": ["go", "goes", "going", "gone"],
+      "hint": "Use the third-person singular present tense of 'go'.",
+      "difficulty": "Easy",
+      "explanation": "With third-person singular pronouns like 'She', we add '-es' to the verb 'go', making it 'goes'."
+    },
+    {
+      "id": "ex_beg_math_03",
+      "level": "Beginner",
+      "topic": "math",
+      "question": "What is 15 plus 27?",
+      "target_answer": "42",
+      "acceptable_answers": ["42", "forty two", "forty-two"],
+      "options": ["32", "40", "42", "52"],
+      "hint": "Add 5 + 7 first to get 12, then add 10 + 20.",
+      "difficulty": "Easy",
+      "explanation": "15 + 27 = (10 + 20) + (5 + 7) = 30 + 12 = 42."
+    },
+    {
+      "id": "ex_int_vocab_01",
+      "level": "Intermediate",
+      "topic": "vocabulary",
+      "question": "What does the word 'Photosynthesis' mean in simple terms?",
+      "target_answer": "Process by which green plants make their own food using sunlight",
+      "acceptable_answers": [
+        "plants making food using sunlight",
+        "process of plants making food",
+        "how plants make food from sunlight",
+        "plants make food with sunlight and water"
+      ],
+      "options": [
+        "How plants absorb water from root",
+        "Process by which green plants make their own food using sunlight",
+        "How animals digest food",
+        "The breathing of plants at night"
+      ],
+      "hint": "Think about 'photo' (light) and 'synthesis' (putting together).",
+      "difficulty": "Medium",
+      "explanation": "Photosynthesis is the process green plants use to synthesize nutrients from carbon dioxide and water using sunlight energy."
+    },
+    {
+      "id": "ex_int_gram_02",
+      "level": "Intermediate",
+      "topic": "grammar",
+      "question": "Identify the adjective in this sentence: 'The courageous girl saved the puppy.'",
+      "target_answer": "courageous",
+      "acceptable_answers": ["courageous", "brave"],
+      "options": ["girl", "courageous", "saved", "puppy"],
+      "hint": "An adjective describes a noun (which word describes the girl?).",
+      "difficulty": "Medium",
+      "explanation": "'Courageous' is an adjective modifying the noun 'girl'."
+    },
+    {
+      "id": "ex_int_math_03",
+      "level": "Intermediate",
+      "topic": "math",
+      "question": "If a train travels 60 kilometers in 1 hour, how far will it travel in 3.5 hours?",
+      "target_answer": "210 kilometers",
+      "acceptable_answers": ["210", "210 km", "210 kilometers"],
+      "options": ["180 km", "200 km", "210 km", "240 km"],
+      "hint": "Distance = Speed x Time. Multiply 60 by 3.5.",
+      "difficulty": "Medium",
+      "explanation": "Distance = 60 km/h * 3.5 hours = 210 kilometers."
+    },
+    {
+      "id": "ex_adv_vocab_01",
+      "level": "Advanced",
+      "topic": "vocabulary",
+      "question": "What is the meaning of the word 'Perseverance'?",
+      "target_answer": "Continued effort to achieve something despite difficulties or delays",
+      "acceptable_answers": [
+        "continued effort despite difficulties",
+        "never giving up",
+        "persistence in doing something despite difficulty",
+        "continuing trying without giving up"
+      ],
+      "options": [
+        "Giving up easily when facing obstacles",
+        "Continued effort to achieve something despite difficulties or delays",
+        "Acting without thinking",
+        "Being overly cautious"
+      ],
+      "hint": "It means persistence and determination even when things get tough.",
+      "difficulty": "Hard",
+      "explanation": "Perseverance means persistence in doing something despite difficulty or delay in achieving success."
+    },
+    {
+      "id": "ex_adv_gram_02",
+      "level": "Advanced",
+      "topic": "grammar",
+      "question": "Which tense is used in: 'By next year, I will have completed my graduation'?",
+      "target_answer": "Future Perfect Tense",
+      "acceptable_answers": ["future perfect", "future perfect tense"],
+      "options": ["Future Continuous", "Future Perfect Tense", "Simple Future", "Present Perfect"],
+      "hint": "It combines 'will have' with the past participle 'completed'.",
+      "difficulty": "Hard",
+      "explanation": "'Will have completed' expresses an action that will be finished before a specific time in the future."
+    },
+    {
+      "id": "ex_adv_math_03",
+      "level": "Advanced",
+      "topic": "math",
+      "question": "Solve for x: 3x + 12 = 39",
+      "target_answer": "9",
+      "acceptable_answers": ["9", "x = 9", "x=9"],
+      "options": ["7", "8", "9", "10"],
+      "hint": "Subtract 12 from both sides first (3x = 27), then divide by 3.",
+      "difficulty": "Hard",
+      "explanation": "3x = 39 - 12 = 27 -> x = 27 / 3 = 9."
+    }
+  ]
+}

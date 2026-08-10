@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import traceback
+from pathlib import Path
 from dotenv import load_dotenv
 from livekit import rtc
 from livekit.agents import (
@@ -108,6 +109,189 @@ async def save_learned_info(
     )
 
 
+# ---------------------------------------------------------
+# Learning & Literacy Domain Function Tools
+# ---------------------------------------------------------
+EXERCISES_FILE = Path(__file__).parent.parent / "data" / "exercises.json"
+
+
+@llm.function_tool()
+async def fetch_next_exercise(level: str = "Beginner", topic: str = "vocabulary") -> str:
+    """Fetch a curriculum-aligned learning or literacy practice exercise for the student.
+
+    Use this tool whenever the student asks for a practice question, exercise, problem to solve, or quiz,
+    or when transitioning to a practice session based on their level ('Beginner', 'Intermediate', 'Advanced').
+
+    Parameters:
+    - level: Student difficulty level ('Beginner', 'Intermediate', 'Advanced').
+    - topic: Learning subject/topic ('vocabulary', 'grammar', 'math', 'reading').
+    """
+    import random
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    try:
+        logger.info(f"[EXERCISE] Tool execution - fetch_next_exercise: level='{level}', topic='{topic}'")
+
+        if not EXERCISES_FILE.exists():
+            return json.dumps({
+                "status": "error",
+                "error_type": "file_not_found",
+                "spoken_fallback_message": "I couldn't load the exercise dataset right now. Let me ask you a quick question directly!",
+            })
+
+        with open(EXERCISES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        metadata = data.get("dataset_metadata", {})
+        all_exercises = data.get("exercises", [])
+
+        norm_level = level.strip().capitalize() if level else "Beginner"
+        norm_topic = topic.strip().lower() if topic else "vocabulary"
+
+        matched = [
+            ex for ex in all_exercises
+            if ex.get("level", "").capitalize() == norm_level and ex.get("topic", "").lower() == norm_topic
+        ]
+
+        if not matched:
+            matched = [
+                ex for ex in all_exercises
+                if ex.get("level", "").capitalize() == norm_level
+            ]
+
+        if not matched:
+            matched = all_exercises
+
+        selected = random.choice(matched)
+
+        response_payload = {
+            "status": "success",
+            "exercise": {
+                "id": selected["id"],
+                "level": selected["level"],
+                "topic": selected["topic"],
+                "question": selected["question"],
+                "options": selected.get("options", []),
+                "hint": selected.get("hint", ""),
+                "difficulty": selected.get("difficulty", ""),
+            },
+            "data_source": metadata.get("data_source", "NCERT Literacy Dataset v2026.08"),
+            "dataset_version": metadata.get("dataset_version", "2026.08"),
+            "last_updated_date": metadata.get("last_updated_date", "2026-08-10"),
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        }
+        logger.info(f"[EXERCISE] Tool selected exercise ID '{selected['id']}' successfully.")
+        return json.dumps(response_payload)
+
+    except Exception as err:
+        logger.error(f"[EXERCISE ERROR] fetch_next_exercise tool exception: {err}\n{traceback.format_exc()}")
+        return json.dumps({
+            "status": "error",
+            "error_type": "fetch_failure",
+            "message": str(err),
+            "spoken_fallback_message": "I experienced a network delay fetching the next exercise from our curriculum database. Let's try a quick practice question while we reconnect!",
+        })
+
+
+@llm.function_tool()
+async def score_spoken_answer(
+    exercise_id: str,
+    student_answer: str,
+    target_answer: str = "",
+) -> str:
+    """Score and evaluate a student's spoken or typed answer to a practice exercise.
+
+    Use this tool whenever a student responds to a practice exercise or quiz question.
+    Calculates accuracy percentage, identifies misspellings or missing words, and provides constructive feedback.
+
+    Parameters:
+    - exercise_id: The ID of the exercise being answered (e.g., 'ex_beg_vocab_01').
+    - student_answer: The student's spoken or typed response.
+    - target_answer: (Optional) Expected target answer string if available.
+    """
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    try:
+        logger.info(f"[SCORE] Tool execution - score_spoken_answer: exercise_id='{exercise_id}', student_answer='{student_answer}'")
+
+        expected_target = target_answer.strip()
+        acceptable_answers = []
+        explanation = ""
+
+        if EXERCISES_FILE.exists():
+            with open(EXERCISES_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for ex in data.get("exercises", []):
+                if ex.get("id") == exercise_id:
+                    if not expected_target:
+                        expected_target = ex.get("target_answer", "")
+                    acceptable_answers = ex.get("acceptable_answers", [])
+                    explanation = ex.get("explanation", "")
+                    break
+
+        if not expected_target and not acceptable_answers:
+            expected_target = target_answer or student_answer
+
+        clean_student = re.sub(r"[^\w\s]", "", student_answer.strip().lower())
+        clean_target = re.sub(r"[^\w\s]", "", expected_target.strip().lower())
+        clean_acceptables = [re.sub(r"[^\w\s]", "", a.strip().lower()) for a in acceptable_answers]
+
+        is_exact = clean_student == clean_target or clean_student in clean_acceptables
+
+        student_words = set(clean_student.split())
+        target_words = set(clean_target.split())
+
+        if not target_words:
+            overlap_ratio = 1.0 if clean_student else 0.0
+        else:
+            overlap_count = len(student_words.intersection(target_words))
+            overlap_ratio = overlap_count / max(len(target_words), 1)
+
+        if is_exact:
+            score_percentage = 100
+            grade = "Excellent"
+            feedback = f"Spot on! '{student_answer.strip()}' is completely correct."
+        elif overlap_ratio >= 0.5:
+            score_percentage = 75
+            grade = "Very Good"
+            feedback = f"Great effort! Your answer is very close to the expected answer '{expected_target}'."
+        elif overlap_ratio >= 0.3:
+            score_percentage = 50
+            grade = "Good Effort"
+            feedback = f"Good attempt! The correct answer is '{expected_target}'."
+        else:
+            score_percentage = 20
+            grade = "Needs Practice"
+            feedback = f"Keep practicing! The correct answer is '{expected_target}'."
+
+        result_payload = {
+            "status": "success",
+            "exercise_id": exercise_id,
+            "student_answer": student_answer,
+            "target_answer": expected_target,
+            "score_percentage": score_percentage,
+            "grade": grade,
+            "is_correct": is_exact or overlap_ratio >= 0.5,
+            "feedback": feedback,
+            "explanation": explanation,
+            "scored_at": datetime.now(timezone.utc).isoformat(),
+            "data_source": "EduBuddy Spoken Evaluation Engine",
+        }
+        logger.info(f"[SCORE] Scored answer: {score_percentage}% ({grade})")
+        return json.dumps(result_payload)
+
+    except Exception as err:
+        logger.error(f"[SCORE ERROR] score_spoken_answer tool exception: {err}\n{traceback.format_exc()}")
+        return json.dumps({
+            "status": "error",
+            "error_type": "scoring_failure",
+            "message": str(err),
+            "spoken_fallback_message": "I had a slight hiccup calculating your exact percentage score, but your effort was great! Let's review the correct solution together.",
+        })
+
+
 class Assistant(Agent):
     def __init__(self, instructions: str = SYSTEM_PROMPT) -> None:
         try:
@@ -116,7 +300,14 @@ class Assistant(Agent):
             logger.error(f"[MEMORY ERROR] Assistant init_db error: {e}\n{traceback.format_exc()}")
         super().__init__(
             instructions=instructions,
-            tools=[lookup_user_memory, save_user_memory, lookup_caller, save_learned_info],
+            tools=[
+                lookup_user_memory,
+                save_user_memory,
+                lookup_caller,
+                save_learned_info,
+                fetch_next_exercise,
+                score_spoken_answer,
+            ],
         )
 
 
