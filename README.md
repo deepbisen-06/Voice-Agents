@@ -191,6 +191,70 @@ EduBuddy features domain-specific function tools tailored for student learning, 
 
 ---
 
+## 📞 Day 6: Make Outbound Calls — EduBuddy Daily Practice Call
+
+EduBuddy supports initiating outbound SIP phone calls for automated **Daily Practice Calls** as part of the "10 Days of Voice Agents — VoiceForBharat" challenge (Learning & Literacy track).
+
+### 🎯 Primary Use Case: Daily Practice Call
+1. **Opt-In Scheduling**: Learner opts into a daily practice call at their preferred time.
+2. **Outbound Call Initiation**: EduBuddy triggers an outbound SIP call via LiveKit Telephony (`POST /api/outbound-call`).
+3. **Mandatory First 2 Sentences Opening**:
+   - Who is calling: *"नमस्ते! मैं EduBuddy हूँ, आपका learning companion."*
+   - Why calling: *"आपने रोज़ के learning practice के लिए यह समय चुना था, इसलिए मैं आपको एक छोटा अभ्यास कराने के लिए कॉल कर रहा हूँ।"*
+   - Opt-out option: *"अगर आप अभी अभ्यास नहीं करना चाहते, तो बस कह दीजिए और मैं कॉल समाप्त कर दूँगा।"*
+4. **Opt-Out & Stop Directive**: If learner requests to stop or skip (*"stop"*, *"not now"*, *"मुझे कॉल नहीं चाहिए"*, *"बंद करो"*), EduBuddy acknowledges politely (*"कोई बात नहीं! हम बाद में अभ्यास करेंगे। हैव अ ग्रेट डे!"*), invokes `opt_out_daily_practice(user_id=...)`, and ends the call cleanly.
+5. **Day 4 Persistent Memory Integration**: Retrieves learner's saved memory (`lookup_user_memory`), personalizing the practice greeting (*"नमस्ते राहुल! पिछली बार हमने vocabulary का अभ्यास किया था..."*).
+6. **Day 5 Exercise & Scoring Tools**: Invokes `fetch_next_exercise` to load tailored questions and `score_spoken_answer` to evaluate answers out loud.
+7. **Native Devanagari Hindi**: All Hindi text is rendered strictly in native Devanagari script (*"नमस्ते, आज हम vocabulary का अभ्यास करेंगे"*).
+8. **Call Outcome Storage**: Call records (`initiated`, `ringing`, `answered`, `completed`, `no_answer`, `busy`, `declined`, `failed`) and session duration are recorded in SQLite (`outbound_calls`).
+
+### ⚙️ LiveKit SIP Telephony Setup & Environment Variables
+
+Configure SIP environment variables in `.env.local` (never hardcoded in source code or committed):
+
+```env
+# Day 6: LiveKit Telephony / SIP Configuration
+SIP_TRUNK_ID=ST_LYPXmPAe3WQv
+SIP_USERNAME=deepbisen
+SIP_DOMAIN=sip.linphone.org
+SIP_PROXY=sip:sip.linphone.org
+SIP_ADDRESS=sip:deepbisen@sip.linphone.org
+SIP_PASSWORD=your_sip_password_if_required
+```
+
+### 📡 Outbound Call API
+
+- **Initiate Outbound Call**: `POST /api/outbound-call`
+  ```json
+  {
+    "user_id": "edubuddy_user_rahul",
+    "phone_number": "sip:deepbisen@sip.linphone.org"
+  }
+  ```
+  Response:
+  ```json
+  {
+    "success": true,
+    "call_id": "call_1723389000_101",
+    "status": "initiated",
+    "room_name": "edubuddy_outbound_1723389000_502"
+  }
+  ```
+
+- **Python CLI Outbound Call**:
+  Navigate to `backend/` directory and run:
+  ```bash
+  uv run python src/outbound_call.py --user-id edubuddy_user_rahul --phone sip:deepbisen@sip.linphone.org
+  ```
+
+- **Call History Listing**: `GET /api/outbound-calls?user_id=edubuddy_user_rahul`
+
+### 🎨 Outbound Call State UI
+The EduBuddy dashboard includes 9 active call states:
+`READY` | `INITIATING` | `RINGING` | `CONNECTED` | `IN_PROGRESS` | `COMPLETED` | `NO_ANSWER` | `BUSY` | `FAILED`
+
+---
+
 ## ⚙️ Customizing the Agent
 
 To modify your agent's personality, domain knowledge, or voice:
@@ -204,4 +268,5 @@ To modify your agent's personality, domain knowledge, or voice:
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).
+
 

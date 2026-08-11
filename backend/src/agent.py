@@ -34,10 +34,24 @@ except ImportError:
         SYSTEM_PROMPT = """You are a friendly, patient, and supportive AI Learning Assistant for students in India. Help users understand concepts and answer in the user's exact language style."""
 
 try:
-    from db import lookup_user_memory as get_user_memory, save_user_memory as put_user_memory, init_db
+    from db import (
+        lookup_user_memory as get_user_memory,
+        save_user_memory as put_user_memory,
+        init_db,
+        set_user_opt_out,
+        get_user_opt_out,
+        update_outbound_call,
+    )
 except ImportError:
     try:
-        from .db import lookup_user_memory as get_user_memory, save_user_memory as put_user_memory, init_db
+        from .db import (
+            lookup_user_memory as get_user_memory,
+            save_user_memory as put_user_memory,
+            init_db,
+            set_user_opt_out,
+            get_user_opt_out,
+            update_outbound_call,
+        )
     except ImportError:
         pass
 
@@ -81,6 +95,33 @@ async def save_user_memory(
         return json.dumps({"status": "success", "saved_memory": result})
     except Exception as err:
         logger.error(f"[MEMORY ERROR] save_user_memory tool exception: {err}\n{traceback.format_exc()}")
+@llm.function_tool()
+async def opt_out_daily_practice(user_id: str, opted_out: bool = True) -> str:
+    """Register student preference to opt out of daily practice calls in SQLite database.
+
+    Use this tool whenever the student asks to stop daily practice calls, requests no more calls, or opts out.
+    """
+    try:
+        logger.info(f"[PREFERENCES] Tool execution - opt_out_daily_practice: user_id='{user_id}', opted_out={opted_out}")
+        success = set_user_opt_out(user_id, opted_out=opted_out)
+        if success:
+            return json.dumps({
+                "status": "success",
+                "message": f"User '{user_id}' has been opted out of daily practice calls.",
+                "opted_out": opted_out,
+            })
+        return json.dumps({"status": "error", "message": "Failed to update opt-out preference"})
+    except Exception as err:
+        logger.error(f"[PREFERENCES ERROR] opt_out_daily_practice tool exception: {err}\n{traceback.format_exc()}")
+@llm.function_tool()
+async def end_call_session(reason: str = "completed") -> str:
+    """Politely terminate the phone call session when user says goodbye, is busy, or asks to end the call."""
+    try:
+        logger.info(f"[OUTBOUND] User requested call termination (reason: '{reason}')")
+        logger.info("[OUTBOUND] Call ended")
+        return json.dumps({"status": "ending_call", "reason": reason})
+    except Exception as err:
+        logger.error(f"[OUTBOUND ERROR] end_call_session failed: {err}")
         return json.dumps({"status": "error", "message": str(err)})
 
 
@@ -305,6 +346,8 @@ class Assistant(Agent):
                 save_user_memory,
                 lookup_caller,
                 save_learned_info,
+                opt_out_daily_practice,
+                end_call_session,
                 fetch_next_exercise,
                 score_spoken_answer,
             ],
@@ -323,7 +366,7 @@ server.setup_fnc = prewarm
 
 @server.rtc_session(agent_name="my-agent")
 async def my_agent(ctx: JobContext):
-    logger.info("[AGENT] Starting EduBuddy...")
+    logger.info(f"[OUTBOUND] Agent joined room: {ctx.room.name}")
     logger.info("[AGENT] Initializing database...")
     try:
         init_db()
@@ -338,19 +381,36 @@ async def my_agent(ctx: JobContext):
     # Connect worker to LiveKit room
     logger.info("[AGENT] Connecting to LiveKit room...")
     await ctx.connect()
-    logger.info("[AGENT] Agent connected")
+    logger.info(f"[OUTBOUND] Agent connected to room: {ctx.room.name}")
 
     # Retrieve participant identity (persistent edubuddy_user_id)
     user_id = "unknown_user"
+    participant = None
     try:
+        logger.info("[OUTBOUND] Waiting for SIP participant")
         participant = await ctx.wait_for_participant()
         if participant and participant.identity:
             user_id = participant.identity
+            logger.info(f"[OUTBOUND] SIP participant joined: {user_id} (kind: {participant.kind})")
     except Exception as p_err:
         logger.error(f"[AGENT ERROR] Could not retrieve participant identity: {p_err}")
 
     logger.info(f"[USER] user_id = {user_id}")
     logger.info("[SESSION] New AgentSession started")
+
+    # Check if participant joined via SIP / outbound call
+    is_sip_participant = participant and participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
+    is_outbound_call = is_sip_participant or "outbound" in ctx.room.name.lower()
+
+    if is_outbound_call:
+        logger.info("[OUTBOUND] Call connected")
+
+    # Check if user has opted out of daily practice calls
+    is_opted_out = False
+    try:
+        is_opted_out = get_user_opt_out(user_id)
+    except Exception as pref_err:
+        logger.error(f"[PREFERENCES ERROR] Preference lookup failed: {pref_err}")
 
     # Perform user memory lookup from SQLite BEFORE initializing agent instructions
     memory_record = None
@@ -360,13 +420,71 @@ async def my_agent(ctx: JobContext):
     except Exception as mem_err:
         logger.error(f"[MEMORY ERROR] Memory lookup failed: {mem_err}\n{traceback.format_exc()}")
 
-    if memory_record and memory_record.get("name"):
-        name = memory_record["name"]
-        topics = memory_record.get("topics_covered", "")
-        struggling = memory_record.get("struggling_topics", "")
-        lang = memory_record.get("language_preference", "Hinglish")
-        level = memory_record.get("current_level", "Beginner")
+    name = memory_record["name"] if (memory_record and memory_record.get("name")) else "Student"
+    topics = memory_record.get("topics_covered", "") if memory_record else ""
+    struggling = memory_record.get("struggling_topics", "") if memory_record else ""
+    lang = memory_record.get("language_preference", "Hinglish") if memory_record else "Hinglish"
+    level = memory_record.get("current_level", "Beginner") if memory_record else "Beginner"
 
+    if is_outbound_call:
+        logger.info(f"[OUTBOUND CALL] Initializing Professional English Practice Call for user '{user_id}' ({name})")
+        if is_opted_out:
+            instructions = f"""{SYSTEM_PROMPT}
+
+OUTBOUND PRACTICE CALL FOR OPTED-OUT USER:
+User ID: {user_id} ({name}) has previously opted out of practice calls.
+Politely inform them in Professional English: "Hello {name}, you have previously opted out of daily practice calls. If you wish to enable calls, please let me know." and call `end_call_session(reason='opted_out')`."""
+        elif memory_record:
+            logger.info(f"[MEMORY] Returning user found for practice call: {name}")
+            instructions = f"""{SYSTEM_PROMPT}
+
+DAY 6 OUTBOUND DAILY PRACTICE CALL SESSION (User ID: {user_id}):
+- Student Name: {name}
+- Language: Professional English ONLY (MANDATORY)
+- Current Level: {level}
+- Topics Covered: {topics or 'Vocabulary'}
+- Struggling Topics: {struggling or 'Pronunciation'}
+
+MANDATORY OUTBOUND RULES:
+1. Speak 100% in Professional English only. Do NOT use Hindi or Devanagari script.
+2. Ask ONE short question at a time and WAIT for the user's response. Do NOT give long monologues or dump entire exercises at once.
+3. CONVERSATIONAL FLOW:
+   - If user says they are available ("yes", "sure", "okay", "let's practice"):
+     Ask: "Great! What would you like to practice today — vocabulary, reading, or grammar?"
+   - When user picks a topic:
+     Invoke `fetch_next_exercise(level='{level}', topic=...)` to retrieve ONE exercise question.
+   - Present the question, wait for their spoken answer, and use `score_spoken_answer(exercise_id=..., student_answer=...)` to evaluate it.
+   - Give encouraging feedback and ask: "Would you like to try another one or finish for today?"
+
+4. TERMINATION DIRECTIVES:
+   - If user says busy / not a good time ("busy", "not now", "later", "bad time"):
+     Respond: "Of course. I understand. I'll let you go. Have a great day!" and invoke `end_call_session(reason='user_busy')`.
+   - If user asks to stop receiving calls ("stop calling", "don't call me"):
+     Respond: "Understood. I won't continue this call. Thank you." and invoke `opt_out_daily_practice(user_id='{user_id}')` then `end_call_session(reason='opt_out')`.
+   - If user says goodbye ("bye", "goodbye", "talk later", "that's all"):
+     Respond: "Thank you for practicing with EduBuddy today. Keep learning and have a wonderful day. Goodbye!" and invoke `end_call_session(reason='user_goodbye')`."""
+        else:
+            logger.info(f"[OUTBOUND CALL] New learner practice call: {user_id}")
+            instructions = f"""{SYSTEM_PROMPT}
+
+DAY 6 OUTBOUND DAILY PRACTICE CALL SESSION (User ID: {user_id}):
+- New Learner Practice Session.
+- Language: Professional English ONLY (MANDATORY)
+
+MANDATORY OUTBOUND RULES:
+1. Speak 100% in Professional English only. Do NOT use Hindi or Devanagari script.
+2. Ask ONE short question at a time and WAIT for the user's response. Do NOT give long monologues or dump entire exercises at once.
+3. CONVERSATIONAL FLOW:
+   - If user says they are available ("yes", "sure", "okay"):
+     Ask: "Great! What would you like to practice today — vocabulary, reading, or grammar?"
+   - Use `fetch_next_exercise` to fetch practice questions.
+   - Use `score_spoken_answer` to evaluate answers.
+
+4. TERMINATION DIRECTIVES:
+   - If user says busy: "Of course. I understand. I'll let you go. Have a great day!" -> `end_call_session(reason='user_busy')`
+   - If user asks to stop: "Understood. I won't continue this call. Thank you." -> `opt_out_daily_practice(user_id='{user_id}')` -> `end_call_session(reason='opt_out')`
+   - If user says goodbye: "Thank you for practicing with EduBuddy today. Keep learning and have a wonderful day. Goodbye!" -> `end_call_session(reason='user_goodbye')`"""
+    elif memory_record and memory_record.get("name"):
         logger.info(f"[MEMORY] User found: {name}")
         instructions = f"""{SYSTEM_PROMPT}
 
@@ -399,7 +517,7 @@ Greet the student as a new learner:
             model="gemini-3.5-flash-lite",
         ),
         tts=murf.TTS(
-            voice="hi-IN-anisha",
+            voice="en-IN-anisha" if is_outbound_call else "hi-IN-anisha",
             locale="en-IN",
             style="Conversation",
             tokenizer=tokenize.basic.SentenceTokenizer(min_sentence_len=2),
@@ -420,6 +538,18 @@ Greet the student as a new learner:
             return
 
         text = transcript.lower()
+
+        if is_outbound_call:
+            logger.info(f"[OUTBOUND] User transcript received: '{transcript}'")
+            logger.info("[OUTBOUND] Generating response")
+            try:
+                session.tts.update_options(voice="en-IN-anisha")
+            except Exception as e:
+                logger.error(f"[AGENT ERROR] Failed to set English TTS for outbound: {e}")
+            logger.info("[OUTBOUND] Murf response playing")
+            logger.info("[OUTBOUND] Listening for user")
+            logger.info("[OUTBOUND] Conversation continuing")
+            return
 
         # 1. Detect native Hindi / Devanagari script
         has_devanagari = any("\u0900" <= char <= "\u097F" for char in text)
@@ -494,6 +624,24 @@ Greet the student as a new learner:
     )
 
     logger.info("[AGENT] Session started successfully")
+
+    # If this is an outbound practice call, generate the initial greeting immediately!
+    if is_outbound_call:
+        logger.info("[OUTBOUND] Agent greeting started")
+        logger.info("[OUTBOUND] Murf TTS generating greeting")
+
+        if memory_record and memory_record.get("name"):
+            greeting_text = f"Hello {name}! This is EduBuddy, your AI learning companion. I'm calling for your scheduled daily practice. Last time we practiced {topics or 'vocabulary'}. Is this a good time to continue?"
+        else:
+            greeting_text = "Hello! This is EduBuddy, your AI learning companion. I'm calling for your scheduled daily learning practice. This call is designed to help you practice and improve your skills. If this is not a good time, you can simply tell me and we can stop."
+
+        try:
+            logger.info("[OUTBOUND] Murf response playing")
+            await session.say(greeting_text, add_to_chat_ctx=True)
+            logger.info("[OUTBOUND] Listening for user")
+            logger.info("[OUTBOUND] Conversation continuing")
+        except Exception as say_err:
+            logger.error(f"[OUTBOUND ERROR] Failed to generate/play greeting: {say_err}\n{traceback.format_exc()}")
 
 
 if __name__ == "__main__":

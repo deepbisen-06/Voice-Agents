@@ -43,6 +43,7 @@ import type { AppConfig } from '@/app-config';
 import { AgentAudioVisualizerBar } from '@/components/agents-ui/agent-audio-visualizer-bar';
 import { StartAudioButton } from '@/components/agents-ui/start-audio-button';
 import { EduBuddyLogo } from '@/components/app/edu-buddy-logo';
+import { OutboundCallCard } from '@/components/app/outbound-call-card';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/shadcn/utils';
 
@@ -563,6 +564,15 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
               </div>
             </div>
 
+          </div>
+
+          {/* ================= Day 6: Outbound Daily Practice Call Controller ================= */}
+          <div className="w-full">
+            <OutboundCallCard
+              currentUserId="edubuddy_user_rahul"
+              currentStudentName="Rahul"
+              onSessionStarted={() => handleStart()}
+            />
           </div>
 
           {/* ================= 6. "WHAT CAN EDUBUDDY DO?" (3 FEATURE CARDS) ================= */}

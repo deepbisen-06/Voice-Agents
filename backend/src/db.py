@@ -59,6 +59,34 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 );
                 """
             )
+            # Table for Day 6 outbound call history
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS outbound_calls (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    call_id TEXT UNIQUE NOT NULL,
+                    user_id TEXT NOT NULL,
+                    phone_reference TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT,
+                    duration INTEGER DEFAULT 0,
+                    outcome TEXT,
+                    retry_count INTEGER DEFAULT 0,
+                    reason TEXT
+                );
+                """
+            )
+            # Table for Day 6 learner opt-out preferences
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_preferences (
+                    user_id TEXT PRIMARY KEY,
+                    opted_out INTEGER DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
             conn.commit()
     except Exception as err:
         logger.error(f"[MEMORY ERROR] SQLite init_db failed: {err}\n{traceback.format_exc()}")
@@ -231,3 +259,188 @@ def save_user_memory(
 # Aliases for compatibility
 get_caller = lookup_user_memory
 save_caller = save_user_memory
+
+
+def mask_phone_number(phone_str: str) -> str:
+    """Mask sensitive phone numbers / SIP URIs for logging and safe DB references."""
+    if not phone_str:
+        return "unknown"
+    s = phone_str.strip()
+    prefix = ""
+    if s.lower().startswith("sip:"):
+        prefix = "sip:"
+        s = s[4:]
+    if "@" in s:
+        user_part, domain_part = s.split("@", 1)
+        if len(user_part) <= 4:
+            masked_user = user_part[0] + "***" if len(user_part) > 1 else "***"
+        else:
+            masked_user = user_part[:2] + "***" + user_part[-1]
+        return f"{prefix}{masked_user}@{domain_part}"
+    elif len(s) > 6:
+        return f"{prefix}{s[:3]}****{s[-2:]}"
+    return f"{prefix}{s[:2]}***"
+
+
+def save_outbound_call(
+    call_id: str,
+    user_id: str,
+    phone_number: str,
+    status: str = "initiated",
+    outcome: Optional[str] = None,
+    duration: int = 0,
+    reason: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Record a new outbound call initiation in SQLite database."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        phone_ref = mask_phone_number(phone_number)
+        call_id_clean = call_id.strip() if call_id else f"call_{int(datetime.now().timestamp())}"
+        user_id_clean = user_id.strip() if user_id else "unknown_user"
+
+        logger.info(f"[OUTBOUND DB] Recording call {call_id_clean} for user '{user_id_clean}' (status: {status})")
+
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO outbound_calls (call_id, user_id, phone_reference, status, started_at, duration, outcome, reason)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(call_id) DO UPDATE SET
+                    status=excluded.status,
+                    duration=excluded.duration,
+                    outcome=excluded.outcome,
+                    reason=excluded.reason
+                """,
+                (call_id_clean, user_id_clean, phone_ref, status, now_iso, duration, outcome or status, reason),
+            )
+            conn.commit()
+
+        return {
+            "call_id": call_id_clean,
+            "user_id": user_id_clean,
+            "phone_reference": phone_ref,
+            "status": status,
+            "started_at": now_iso,
+            "outcome": outcome or status,
+        }
+    except Exception as err:
+        logger.error(f"[OUTBOUND DB ERROR] save_outbound_call failed: {err}\n{traceback.format_exc()}")
+        return {"call_id": call_id, "status": "error", "error": str(err)}
+
+
+def update_outbound_call(
+    call_id: str,
+    status: str,
+    outcome: Optional[str] = None,
+    duration: int = 0,
+    reason: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Update status, duration, and outcome of an outbound call record."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        logger.info(f"[OUTBOUND DB] Updating call {call_id} -> status: {status}, outcome: {outcome}")
+
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE outbound_calls
+                SET status = ?, outcome = ?, duration = ?, ended_at = ?, reason = ?
+                WHERE call_id = ?
+                """,
+                (status, outcome or status, duration, now_iso, reason, call_id),
+            )
+            conn.commit()
+        return {"call_id": call_id, "status": status, "outcome": outcome or status, "updated_at": now_iso}
+    except Exception as err:
+        logger.error(f"[OUTBOUND DB ERROR] update_outbound_call failed: {err}\n{traceback.format_exc()}")
+        return {"call_id": call_id, "status": "error", "error": str(err)}
+
+
+def get_outbound_calls(user_id: Optional[str] = None, limit: int = 10, db_path: Optional[Path] = None) -> list[dict[str, Any]]:
+    """Retrieve recent outbound call records from SQLite."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            if user_id:
+                cursor.execute(
+                    """
+                    SELECT call_id, user_id, phone_reference, status, started_at, ended_at, duration, outcome, retry_count, reason
+                    FROM outbound_calls
+                    WHERE user_id = ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                    """,
+                    (user_id.strip(), limit),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT call_id, user_id, phone_reference, status, started_at, ended_at, duration, outcome, retry_count, reason
+                    FROM outbound_calls
+                    ORDER BY id DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                )
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
+    except Exception as err:
+        logger.error(f"[OUTBOUND DB ERROR] get_outbound_calls failed: {err}\n{traceback.format_exc()}")
+        return []
+
+
+def set_user_opt_out(user_id: str, opted_out: bool = True, db_path: Optional[Path] = None) -> bool:
+    """Set user preference to opt-in or opt-out of daily practice calls."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO user_preferences (user_id, opted_out, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    opted_out = excluded.opted_out,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id.strip(), 1 if opted_out else 0, now_iso),
+            )
+            conn.commit()
+        logger.info(f"[PREFERENCES] User '{user_id}' opted_out set to {opted_out}")
+        return True
+    except Exception as err:
+        logger.error(f"[PREFERENCES ERROR] set_user_opt_out failed: {err}\n{traceback.format_exc()}")
+        return False
+
+
+def get_user_opt_out(user_id: str, db_path: Optional[Path] = None) -> bool:
+    """Check if user has opted out of daily practice calls."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT opted_out FROM user_preferences WHERE user_id = ?",
+                (user_id.strip(),),
+            )
+            row = cursor.fetchone()
+            if row:
+                return bool(row["opted_out"])
+        return False
+    except Exception as err:
+        logger.error(f"[PREFERENCES ERROR] get_user_opt_out failed: {err}\n{traceback.format_exc()}")
+        return False
+
