@@ -255,6 +255,97 @@ The EduBuddy dashboard includes 9 active call states:
 
 ---
 
+## 🆘 Day 7: Human Help & Permission-Based Escalation System
+
+EduBuddy includes an auditable, permission-based **Human Help & Escalation System** for the **Learning & Literacy** domain, allowing the agent to ask for human assistance when appropriate while preserving student privacy and safety.
+
+### 🎯 Escalation Trigger Reasons
+
+1. **`learner_upset`**: Triggered when the learner clearly expresses meaningful frustration or emotional overload related to learning (e.g., *"I'm really frustrated"*, *"I can't understand this"*, *"I've tried this so many times"*, *"I want to quit"*). Standard wrong answers or single mistakes do NOT trigger escalation. AI does not attempt psychological counseling or diagnose mental health conditions.
+2. **`needs_teacher`**: Triggered when the learner explicitly asks for a human teacher/tutor (*"Can I talk to a real teacher?"*, *"I need a teacher"*) OR when the learner remains stuck after ~3 explanation/practice attempts on the same concept.
+
+### 🔒 Permission-First Mandate
+
+- **NEVER** calls `create_escalation` immediately upon trigger detection.
+- **MUST** ask for user permission out loud first:  
+  *"I think a teacher could help you with this. I can send a short summary of what you're struggling with to our learning support team. Would you like me to do that?"*
+- Only if the student says **YES** (*"Yes"*, *"Okay"*, *"Sure"*, *"Please do"*), `create_escalation` is executed.
+- If the student says **NO**, no escalation is created, no record is saved, and learning continues normally.
+
+### 🛡️ Privacy-First Payload
+
+The human summary contains NO sensitive private info, passwords, OTPs, PINs, account numbers, or full transcript dumps:
+```json
+{
+  "user_id": "edubuddy_user_rahul",
+  "reason": "needs_teacher",
+  "summary": "Learner is struggling with vocabulary pronunciation after multiple practice attempts.",
+  "what_agent_checked": "Provided two pronunciation explanations and repeated exercise 3 times.",
+  "topic": "Vocabulary",
+  "severity": "medium",
+  "language": "English",
+  "preferred_followup": "voice_call",
+  "created_at": "2026-08-12T18:50:00Z"
+}
+```
+
+### 💾 SQLite Schema & Reference ID
+
+Escalations are stored in `human_escalations` table inside `backend/data/edubuddy.db` with an application-generated unique reference ID (e.g. `EDU-4821`):
+```sql
+CREATE TABLE IF NOT EXISTS human_escalations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    escalation_id TEXT UNIQUE NOT NULL,
+    user_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    what_agent_checked TEXT,
+    topic TEXT,
+    severity TEXT NOT NULL,
+    language TEXT,
+    preferred_followup TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL
+);
+```
+
+### 🚨 Real Human Notification & Failure Resilience
+
+Notifications are dispatched to a Discord Webhook configured in `.env.local`:
+```env
+DISCORD_ESCALATION_WEBHOOK_URL=https://discord.com/api/webhooks/your_webhook_id/your_webhook_token
+```
+If Discord POST fails or is unreachable, the SQLite record remains **100% safe**, and the agent returns spoken reassurance:  
+*"Your request has been recorded. Your reference number is EDU-4821. There was a temporary problem notifying the support team, but your request is safely stored."*
+
+### 🧪 Running Unit Tests
+
+Run the complete 13-case test suite:
+```powershell
+cd "c:\Users\Sunit\OneDrive\Documents\Projects\1st day murf\murf-livekit-starter\backend"
+.venv\Scripts\python.exe -m pytest tests/test_escalation.py -v
+```
+
+Or run all backend unit tests:
+```powershell
+.venv\Scripts\python.exe -m pytest tests/ -v
+```
+
+### 🎬 Manual Day 7 Demonstration Steps
+
+- **DEMO 1 (Escalation Path with Permission YES)**:
+  1. Start EduBuddy and say *"Give me a vocabulary exercise"*.
+  2. Say *"I've tried this several times and I'm getting frustrated. Can I talk to a real teacher?"*.
+  3. EduBuddy asks for permission: *"I can send a short summary... Would you like me to do that?"*.
+  4. Say *"Yes"*.
+  5. `create_escalation` executes, generates reference ID `EDU-XXXX`, posts to Discord webhook, and displays in the Human Help Requests Dashboard.
+
+- **DEMO 2 (Normal Path without Escalation)**:
+  1. Say *"Give me a beginner vocabulary exercise"*.
+  2. Answer the question. `fetch_next_exercise` and `score_spoken_answer` run normally without creating an escalation.
+
+---
+
 ## ⚙️ Customizing the Agent
 
 To modify your agent's personality, domain knowledge, or voice:
@@ -268,5 +359,6 @@ To modify your agent's personality, domain knowledge, or voice:
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).
+
 
 

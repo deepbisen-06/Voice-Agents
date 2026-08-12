@@ -87,6 +87,25 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 );
                 """
             )
+            # Table for Day 7 human help escalations
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS human_escalations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    escalation_id TEXT UNIQUE NOT NULL,
+                    user_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    what_agent_checked TEXT,
+                    topic TEXT,
+                    severity TEXT NOT NULL,
+                    language TEXT,
+                    preferred_followup TEXT,
+                    status TEXT NOT NULL DEFAULT 'open',
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
             conn.commit()
     except Exception as err:
         logger.error(f"[MEMORY ERROR] SQLite init_db failed: {err}\n{traceback.format_exc()}")
@@ -443,4 +462,210 @@ def get_user_opt_out(user_id: str, db_path: Optional[Path] = None) -> bool:
     except Exception as err:
         logger.error(f"[PREFERENCES ERROR] get_user_opt_out failed: {err}\n{traceback.format_exc()}")
         return False
+
+
+# ---------------------------------------------------------
+# Day 7 Human Escalation DB Helpers
+# ---------------------------------------------------------
+import random
+
+def save_human_escalation(
+    user_id: str,
+    reason: str,
+    summary: str,
+    what_agent_checked: str = "",
+    topic: str = "",
+    severity: str = "medium",
+    language: str = "English",
+    preferred_followup: str = "voice_call",
+    escalation_id: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Save a human escalation request in SQLite database with a unique EDU-XXXX reference ID."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        user_id_clean = user_id.strip() if user_id else "unknown_user"
+        reason_clean = reason.strip() if reason else "needs_teacher"
+        summary_clean = summary.strip() if summary else "Student requested teacher assistance."
+        severity_clean = severity.strip().lower() if severity else "medium"
+
+        if not escalation_id:
+            rand_num = random.randint(1000, 9999)
+            escalation_id = f"EDU-{rand_num}"
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            # Ensure uniqueness loop if collision occurs
+            attempts = 0
+            while attempts < 5:
+                cursor.execute("SELECT id FROM human_escalations WHERE escalation_id = ?", (escalation_id,))
+                if not cursor.fetchone():
+                    break
+                rand_num = random.randint(1000, 9999)
+                escalation_id = f"EDU-{rand_num}"
+                attempts += 1
+
+            cursor.execute(
+                """
+                INSERT INTO human_escalations (
+                    escalation_id, user_id, reason, summary, what_agent_checked,
+                    topic, severity, language, preferred_followup, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
+                """,
+                (
+                    escalation_id,
+                    user_id_clean,
+                    reason_clean,
+                    summary_clean,
+                    what_agent_checked.strip(),
+                    topic.strip(),
+                    severity_clean,
+                    language.strip() if language else "English",
+                    preferred_followup.strip() if preferred_followup else "voice_call",
+                    now_iso,
+                ),
+            )
+            conn.commit()
+
+        logger.info(f"[ESCALATION DB] Saved escalation '{escalation_id}' for user '{user_id_clean}'")
+
+        return {
+            "escalation_id": escalation_id,
+            "user_id": user_id_clean,
+            "reason": reason_clean,
+            "summary": summary_clean,
+            "what_agent_checked": what_agent_checked,
+            "topic": topic,
+            "severity": severity_clean,
+            "language": language,
+            "preferred_followup": preferred_followup,
+            "status": "open",
+            "created_at": now_iso,
+        }
+    except Exception as err:
+        logger.error(f"[ESCALATION DB ERROR] save_human_escalation failed: {err}\n{traceback.format_exc()}")
+        raise err
+
+
+def get_human_escalations(
+    user_id: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 50,
+    db_path: Optional[Path] = None,
+) -> list[dict[str, Any]]:
+    """Retrieve human escalation requests from SQLite, filtered by user_id or status."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            query = "SELECT * FROM human_escalations"
+            params: list[Any] = []
+            conditions: list[str] = []
+
+            if user_id:
+                conditions.append("user_id = ?")
+                params.append(user_id.strip())
+
+            if status:
+                conditions.append("LOWER(status) = LOWER(?)")
+                params.append(status.strip())
+
+            if conditions:
+                query += " WHERE " + " AND ".join(conditions)
+
+            query += " ORDER BY id DESC LIMIT ?"
+            params.append(limit)
+
+            cursor.execute(query, params)
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
+    except Exception as err:
+        logger.error(f"[ESCALATION DB ERROR] get_human_escalations failed: {err}\n{traceback.format_exc()}")
+        return []
+
+
+def get_escalation_by_id(escalation_id: str, db_path: Optional[Path] = None) -> Optional[dict[str, Any]]:
+    """Get single escalation record by escalation_id (e.g. EDU-4821)."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM human_escalations WHERE escalation_id = ?", (escalation_id.strip(),))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+    except Exception as err:
+        logger.error(f"[ESCALATION DB ERROR] get_escalation_by_id failed: {err}\n{traceback.format_exc()}")
+        return None
+
+
+def update_escalation_status(
+    escalation_id: str,
+    status: str,
+    db_path: Optional[Path] = None,
+) -> bool:
+    """Update status of an escalation ('open', 'in_progress', 'resolved')."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        valid_statuses = ["open", "in_progress", "resolved"]
+        clean_status = status.strip().lower()
+        if clean_status not in valid_statuses:
+            logger.warning(f"[ESCALATION DB] Invalid status '{status}' provided. Must be one of {valid_statuses}")
+            return False
+
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE human_escalations SET status = ? WHERE escalation_id = ?",
+                (clean_status, escalation_id.strip()),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+    except Exception as err:
+        logger.error(f"[ESCALATION DB ERROR] update_escalation_status failed: {err}\n{traceback.format_exc()}")
+        return False
+
+
+def check_duplicate_escalation(
+    user_id: str,
+    reason: str,
+    topic: str = "",
+    db_path: Optional[Path] = None,
+) -> Optional[dict[str, Any]]:
+    """Check if an OPEN escalation already exists for the same user, reason, and topic."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            if topic.strip():
+                cursor.execute(
+                    """
+                    SELECT * FROM human_escalations
+                    WHERE user_id = ? AND reason = ? AND LOWER(topic) = LOWER(?) AND LOWER(status) = 'open'
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (user_id.strip(), reason.strip(), topic.strip()),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT * FROM human_escalations
+                    WHERE user_id = ? AND reason = ? AND LOWER(status) = 'open'
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (user_id.strip(), reason.strip()),
+                )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+    except Exception as err:
+        logger.error(f"[ESCALATION DB ERROR] check_duplicate_escalation failed: {err}\n{traceback.format_exc()}")
+        return None
+
 

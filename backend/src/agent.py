@@ -41,6 +41,9 @@ try:
         set_user_opt_out,
         get_user_opt_out,
         update_outbound_call,
+        save_human_escalation,
+        get_human_escalations,
+        check_duplicate_escalation,
     )
 except ImportError:
     try:
@@ -51,6 +54,9 @@ except ImportError:
             set_user_opt_out,
             get_user_opt_out,
             update_outbound_call,
+            save_human_escalation,
+            get_human_escalations,
+            check_duplicate_escalation,
         )
     except ImportError:
         pass
@@ -333,6 +339,196 @@ async def score_spoken_answer(
         })
 
 
+# ---------------------------------------------------------
+# Day 7 Human Escalation Function Tool & Discord Notification
+# ---------------------------------------------------------
+import os
+import urllib.request
+
+def send_discord_escalation_webhook(
+    escalation_id: str,
+    reason: str,
+    user_id: str,
+    topic: str,
+    severity: str,
+    summary: str,
+    what_agent_checked: str,
+    language: str,
+    preferred_followup: str,
+    created_at: str,
+) -> bool:
+    """Send concise, structured Discord notification for human support request."""
+    webhook_url = os.getenv("DISCORD_ESCALATION_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        logger.warning("[ESCALATION] DISCORD_ESCALATION_WEBHOOK_URL is not configured. Webhook skipped.")
+        return False
+
+    reason_display = "Learner Upset / Frustrated" if reason == "learner_upset" else "Needs Teacher Assistance"
+    formatted_content = (
+        f"🚨 **NEW EDUBuddy HUMAN HELP REQUEST**\n\n"
+        f"**Reference:** `{escalation_id}`\n"
+        f"**Reason:** {reason_display} (`{reason}`)\n"
+        f"**Student ID:** `{user_id}`\n"
+        f"**Topic:** {topic or 'General Learning'}\n"
+        f"**Severity:** {severity.upper()}\n\n"
+        f"**Summary:**\n{summary}\n\n"
+        f"**What EduBuddy already tried:**\n{what_agent_checked or 'Provided standard explanations and practice exercises.'}\n\n"
+        f"**Language:** {language}\n"
+        f"**Preferred follow-up:** {preferred_followup}\n"
+        f"**Status:** OPEN\n"
+        f"**Created:** `{created_at}`"
+    )
+
+    payload = {
+        "content": formatted_content,
+        "username": "EduBuddy Escalation System",
+    }
+
+    try:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            webhook_url,
+            data=data,
+            headers={"Content-Type": "application/json", "User-Agent": "EduBuddy-Escalation/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status in (200, 204):
+                logger.info(f"[ESCALATION] Human notification sent successfully for {escalation_id}")
+                return True
+            else:
+                logger.warning(f"[ESCALATION] Discord webhook returned HTTP {resp.status}")
+                return False
+    except Exception as err:
+        logger.error(f"[ESCALATION ERROR] Discord notification failed: {err}")
+        return False
+
+
+@llm.function_tool()
+async def create_escalation(
+    user_id: str,
+    reason: str,
+    summary: str,
+    what_agent_checked: str = "Provided explanations and practice exercises.",
+    topic: str = "General Learning",
+    severity: str = "medium",
+    language: str = "English",
+    preferred_followup: str = "voice_call",
+) -> str:
+    """Create a human help escalation request after obtaining explicit user permission.
+
+    Use this tool ONLY when the user explicitly agrees to request human support ('Yes', 'Okay', 'Sure', 'Please do').
+    NEVER call this tool automatically without explicit permission.
+
+    Parameters:
+    - user_id: Unique student ID (e.g. 'edubuddy_user_rahul').
+    - reason: Escalation cause - strictly MUST be 'learner_upset' or 'needs_teacher'.
+    - summary: Short summary of the problem or frustration (privacy-first: NO passwords, PINs, OTPs).
+    - what_agent_checked: Brief summary of what EduBuddy already attempted before asking permission.
+    - topic: Learning topic being covered (e.g. 'Vocabulary', 'Math', 'Grammar').
+    - severity: Severity level ('high' for learner_upset emotional distress, 'medium' for needs_teacher).
+    - language: Preferred response language ('English', 'Hindi', 'Hinglish').
+    - preferred_followup: Contact method ('voice_call', 'text_chat').
+    """
+    try:
+        logger.info(f"[ESCALATION] Trigger detected - user_id='{user_id}', reason='{reason}'")
+        logger.info(f"[ESCALATION] Permission granted by user '{user_id}'")
+
+        # Validate reason
+        valid_reasons = ["learner_upset", "needs_teacher"]
+        clean_reason = reason.strip().lower()
+        if clean_reason not in valid_reasons:
+            logger.warning(f"[ESCALATION] Invalid escalation reason '{reason}' provided.")
+            return json.dumps({
+                "success": False,
+                "error": f"Invalid reason '{reason}'. Reason must be 'learner_upset' or 'needs_teacher'.",
+                "spoken_guidance": "I encountered an error submitting the request because of an unrecognized escalation category.",
+            })
+
+        # Validate severity
+        valid_severities = ["high", "medium", "low"]
+        clean_severity = severity.strip().lower()
+        if clean_severity not in valid_severities:
+            logger.warning(f"[ESCALATION] Invalid severity '{severity}' provided. Defaulting to 'medium'.")
+            clean_severity = "medium"
+
+        clean_user_id = user_id.strip() if user_id else "edubuddy_user_rahul"
+
+        # Check duplicate open escalation
+        existing = check_duplicate_escalation(clean_user_id, clean_reason, topic)
+        if existing:
+            existing_id = existing.get("escalation_id", "EDU-OPEN")
+            logger.info(f"[ESCALATION] Duplicate request found. Existing open escalation ID: {existing_id}")
+            return json.dumps({
+                "success": True,
+                "escalation_id": existing_id,
+                "status": "already_open",
+                "reason": clean_reason,
+                "spoken_guidance": f"Your request {existing_id} is already open, so I won't create a duplicate. The learning support team will review your request.",
+            })
+
+        # Save local SQLite record
+        escalation_record = save_human_escalation(
+            user_id=clean_user_id,
+            reason=clean_reason,
+            summary=summary,
+            what_agent_checked=what_agent_checked,
+            topic=topic,
+            severity=clean_severity,
+            language=language,
+            preferred_followup=preferred_followup,
+        )
+
+        escalation_id = escalation_record["escalation_id"]
+        created_at = escalation_record["created_at"]
+        logger.info(f"[ESCALATION] Creating escalation {escalation_id}")
+
+        # Post to Discord webhook
+        discord_sent = send_discord_escalation_webhook(
+            escalation_id=escalation_id,
+            reason=clean_reason,
+            user_id=clean_user_id,
+            topic=topic,
+            severity=clean_severity,
+            summary=summary,
+            what_agent_checked=what_agent_checked,
+            language=language,
+            preferred_followup=preferred_followup,
+            created_at=created_at,
+        )
+
+        if discord_sent:
+            logger.info("[ESCALATION] Human notification sent")
+            logger.info("[ESCALATION] Escalation created successfully")
+            return json.dumps({
+                "success": True,
+                "escalation_id": escalation_id,
+                "status": "open",
+                "notification_status": "sent",
+                "reason": clean_reason,
+                "spoken_guidance": f"Your request has been created. Your reference number is {escalation_id}. The learning support team will review your request.",
+            })
+        else:
+            logger.warning(f"[ESCALATION] Escalation {escalation_id} stored in SQLite, but Discord notification failed/skipped.")
+            logger.info("[ESCALATION] Escalation created successfully")
+            return json.dumps({
+                "success": True,
+                "escalation_id": escalation_id,
+                "status": "open",
+                "notification_status": "failed",
+                "reason": clean_reason,
+                "spoken_guidance": f"Your request has been recorded. Your reference number is {escalation_id}. There was a temporary problem notifying the support team, but your request is safely stored.",
+            })
+
+    except Exception as err:
+        logger.error(f"[ESCALATION ERROR] create_escalation tool exception: {err}\n{traceback.format_exc()}")
+        return json.dumps({
+            "success": False,
+            "error": str(err),
+            "spoken_guidance": "I experienced a temporary issue creating your support request, but I am still here to help you practice.",
+        })
+
+
 class Assistant(Agent):
     def __init__(self, instructions: str = SYSTEM_PROMPT) -> None:
         try:
@@ -350,6 +546,7 @@ class Assistant(Agent):
                 end_call_session,
                 fetch_next_exercise,
                 score_spoken_answer,
+                create_escalation,
             ],
         )
 
