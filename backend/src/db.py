@@ -106,6 +106,26 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 );
                 """
             )
+            # Table for Day 8 call analytics
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS call_analytics (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    call_id TEXT UNIQUE NOT NULL,
+                    user_id TEXT,
+                    channel TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    outcome TEXT,
+                    failure_category TEXT,
+                    exercise_completed INTEGER DEFAULT 0,
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT,
+                    duration_seconds REAL DEFAULT 0,
+                    success_reason TEXT,
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
             conn.commit()
     except Exception as err:
         logger.error(f"[MEMORY ERROR] SQLite init_db failed: {err}\n{traceback.format_exc()}")
@@ -667,5 +687,328 @@ def check_duplicate_escalation(
     except Exception as err:
         logger.error(f"[ESCALATION DB ERROR] check_duplicate_escalation failed: {err}\n{traceback.format_exc()}")
         return None
+
+
+# ---------------------------------------------------------
+# Day 8 Call Analytics DB Helpers
+# ---------------------------------------------------------
+def record_call_start(
+    call_id: str,
+    user_id: Optional[str] = None,
+    channel: str = "browser",
+    db_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Record a new call session start in call_analytics table with status='in_progress' and outcome=NULL."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        call_id_clean = call_id.strip() if call_id else f"EDU-CALL-{datetime.now().strftime('%Y%m%d')}-{random.randint(1000, 9999)}"
+        user_id_clean = user_id.strip() if user_id else "unknown_user"
+        channel_clean = channel.strip().lower() if channel else "browser"
+
+        logger.info(f"[ANALYTICS DB] Recording call start: {call_id_clean} (channel: {channel_clean}, user: {user_id_clean})")
+
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO call_analytics (call_id, user_id, channel, status, outcome, failure_category, exercise_completed, started_at, created_at)
+                VALUES (?, ?, ?, 'in_progress', NULL, NULL, 0, ?, ?)
+                ON CONFLICT(call_id) DO UPDATE SET
+                    status='in_progress',
+                    user_id=excluded.user_id,
+                    channel=excluded.channel
+                """,
+                (call_id_clean, user_id_clean, channel_clean, now_iso, now_iso),
+            )
+            conn.commit()
+
+        return {
+            "call_id": call_id_clean,
+            "user_id": user_id_clean,
+            "channel": channel_clean,
+            "status": "in_progress",
+            "outcome": None,
+            "started_at": now_iso,
+        }
+    except Exception as err:
+        logger.error(f"[ANALYTICS DB ERROR] record_call_start failed: {err}\n{traceback.format_exc()}")
+        return {"call_id": call_id, "status": "error", "error": str(err)}
+
+
+def record_call_success(
+    call_id: str,
+    exercise_id: Optional[str] = None,
+    success_reason: str = "learning_exercise_completed",
+    db_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Mark an active call session as successful after valid exercise completion."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        logger.info(f"[ANALYTICS DB] Recording call success for {call_id} (exercise_id: {exercise_id})")
+
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE call_analytics
+                SET outcome = 'success', exercise_completed = 1, success_reason = ?, failure_category = NULL
+                WHERE call_id = ?
+                """,
+                (success_reason, call_id.strip()),
+            )
+            conn.commit()
+        return {"call_id": call_id, "outcome": "success", "success_reason": success_reason}
+    except Exception as err:
+        logger.error(f"[ANALYTICS DB ERROR] record_call_success failed: {err}\n{traceback.format_exc()}")
+        return {"call_id": call_id, "status": "error", "error": str(err)}
+
+
+def record_call_failure(
+    call_id: str,
+    failure_category: str = "incomplete_session",
+    db_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Mark an active call session as failed with specific failure category (only if outcome is not already success)."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        logger.info(f"[ANALYTICS DB] Recording call failure for {call_id} (category: {failure_category})")
+
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE call_analytics
+                SET outcome = 'failed', failure_category = ?
+                WHERE call_id = ? AND (outcome IS NULL OR outcome != 'success')
+                """,
+                (failure_category.strip(), call_id.strip()),
+            )
+            conn.commit()
+        return {"call_id": call_id, "outcome": "failed", "failure_category": failure_category}
+    except Exception as err:
+        logger.error(f"[ANALYTICS DB ERROR] record_call_failure failed: {err}\n{traceback.format_exc()}")
+        return {"call_id": call_id, "status": "error", "error": str(err)}
+
+
+def finalize_call_record(
+    call_id: str,
+    ended_at: Optional[str] = None,
+    duration_seconds: float = 0,
+    status: str = "completed",
+    db_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Finalize call record when session ends: set status='completed', calculate duration, and resolve default failure if outcome is NULL."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        end_iso = ended_at or datetime.now(timezone.utc).isoformat()
+
+        logger.info(f"[ANALYTICS DB] Finalizing call {call_id} (duration: {duration_seconds}s, status: {status})")
+
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+
+            # Retrieve existing row to compute duration if 0 passed
+            cursor.execute("SELECT started_at, outcome FROM call_analytics WHERE call_id = ?", (call_id.strip(),))
+            row = cursor.fetchone()
+
+            calculated_duration = duration_seconds
+            if row and ("started_at" in row) and (duration_seconds <= 0 or duration_seconds is None):
+                try:
+                    start_dt = datetime.fromisoformat(row["started_at"])
+                    end_dt = datetime.fromisoformat(end_iso)
+                    calculated_duration = max(round((end_dt - start_dt).total_seconds(), 1), 0.0)
+                except Exception:
+                    calculated_duration = duration_seconds or 0.0
+
+            current_outcome = row["outcome"] if row else None
+
+            # If outcome is still NULL when finalizing, set outcome = 'failed' and failure_category = 'incomplete_session'
+            if current_outcome is None:
+                cursor.execute(
+                    """
+                    UPDATE call_analytics
+                    SET status = ?, ended_at = ?, duration_seconds = ?, outcome = 'failed', failure_category = 'incomplete_session'
+                    WHERE call_id = ?
+                    """,
+                    (status, end_iso, calculated_duration, call_id.strip()),
+                )
+            else:
+                cursor.execute(
+                    """
+                    UPDATE call_analytics
+                    SET status = ?, ended_at = ?, duration_seconds = ?
+                    WHERE call_id = ?
+                    """,
+                    (status, end_iso, calculated_duration, call_id.strip()),
+                )
+            conn.commit()
+
+        return {
+            "call_id": call_id,
+            "status": status,
+            "ended_at": end_iso,
+            "duration_seconds": calculated_duration,
+        }
+    except Exception as err:
+        logger.error(f"[ANALYTICS DB ERROR] finalize_call_record failed: {err}\n{traceback.format_exc()}")
+        return {"call_id": call_id, "status": "error", "error": str(err)}
+
+
+def get_call_metrics(db_path: Optional[Path] = None) -> dict[str, Any]:
+    """Return aggregated metric counts from call_analytics SQLite table."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) AS total FROM call_analytics")
+            total_calls = cursor.fetchone()["total"]
+
+            cursor.execute("SELECT COUNT(*) AS successful FROM call_analytics WHERE outcome = 'success'")
+            successful_calls = cursor.fetchone()["successful"]
+
+            cursor.execute("SELECT COUNT(*) AS failed FROM call_analytics WHERE outcome = 'failed'")
+            failed_calls = cursor.fetchone()["failed"]
+
+            success_rate = round((successful_calls / total_calls * 100.0), 1) if total_calls > 0 else 0.0
+
+            return {
+                "total_calls": total_calls,
+                "successful_calls": successful_calls,
+                "failed_calls": failed_calls,
+                "success_rate": success_rate,
+            }
+    except Exception as err:
+        logger.error(f"[ANALYTICS DB ERROR] get_call_metrics failed: {err}\n{traceback.format_exc()}")
+        return {
+            "total_calls": 0,
+            "successful_calls": 0,
+            "failed_calls": 0,
+            "success_rate": 0.0,
+        }
+
+
+def get_call_analytics(limit: int = 50, user_id: Optional[str] = None, db_path: Optional[Path] = None) -> list[dict[str, Any]]:
+    """Retrieve recent call records from SQLite with safe identifier formatting."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            if user_id:
+                cursor.execute(
+                    """
+                    SELECT id, call_id, user_id, channel, status, outcome, failure_category, exercise_completed, started_at, ended_at, duration_seconds, success_reason, created_at
+                    FROM call_analytics
+                    WHERE user_id = ?
+                    ORDER BY id DESC LIMIT ?
+                    """,
+                    (user_id.strip(), limit),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT id, call_id, user_id, channel, status, outcome, failure_category, exercise_completed, started_at, ended_at, duration_seconds, success_reason, created_at
+                    FROM call_analytics
+                    ORDER BY id DESC LIMIT ?
+                    """,
+                    (limit,),
+                )
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
+    except Exception as err:
+        logger.error(f"[ANALYTICS DB ERROR] get_call_analytics failed: {err}\n{traceback.format_exc()}")
+        return []
+
+
+def get_analytics_summary(db_path: Optional[Path] = None) -> dict[str, Any]:
+    """Retrieve complete analytics summary including KPI metrics, failure breakdown, and recent calls."""
+    path = db_path if db_path is not None else DB_PATH
+    try:
+        init_db(path)
+        metrics = get_call_metrics(path)
+        recent_records = get_call_analytics(limit=20, db_path=path)
+
+        failure_counts = {
+            "user_busy": 0,
+            "user_declined": 0,
+            "early_hangup": 0,
+            "incomplete_session": 0,
+            "tool_failure": 0,
+            "api_error": 0,
+            "no_response": 0,
+        }
+
+        with get_connection(path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT failure_category, COUNT(*) as count
+                FROM call_analytics
+                WHERE outcome = 'failed' AND failure_category IS NOT NULL
+                GROUP BY failure_category
+                """
+            )
+            for row in cursor.fetchall():
+                cat = row["failure_category"]
+                if cat in failure_counts:
+                    failure_counts[cat] = row["count"]
+
+        # Transform recent records into privacy-safe objects
+        formatted_recent = []
+        for rec in recent_records:
+            st_time = rec.get("started_at", "")
+            time_display = "Recent"
+            if st_time:
+                try:
+                    dt = datetime.fromisoformat(st_time)
+                    time_display = dt.strftime("%I:%M %p")
+                except Exception:
+                    time_display = st_time[:16]
+
+            dur_sec = rec.get("duration_seconds") or 0.0
+            mins = int(dur_sec // 60)
+            secs = int(dur_sec % 60)
+            dur_display = f"{mins:02d}:{secs:02d}"
+
+            ch = (rec.get("channel") or "browser").upper()
+
+            formatted_recent.append({
+                "id": rec.get("id"),
+                "call_id": rec.get("call_id"),
+                "timestamp": time_display,
+                "channel": ch,
+                "duration": dur_display,
+                "status": rec.get("status", "completed"),
+                "outcome": (rec.get("outcome") or "PENDING").upper(),
+                "failure_category": rec.get("failure_category"),
+                "exercise_completed": bool(rec.get("exercise_completed")),
+            })
+
+        return {
+            "success": True,
+            "metrics": metrics,
+            "failure_categories": failure_counts,
+            "recent_calls": formatted_recent,
+        }
+    except Exception as err:
+        logger.error(f"[ANALYTICS DB ERROR] get_analytics_summary failed: {err}\n{traceback.format_exc()}")
+        return {
+            "success": False,
+            "metrics": {"total_calls": 0, "successful_calls": 0, "failed_calls": 0, "success_rate": 0.0},
+            "failure_categories": {},
+            "recent_calls": [],
+            "error": str(err),
+        }
+
+
+# Compatibility aliases
+create_call_record = record_call_start
+finish_call_record = finalize_call_record
 
 

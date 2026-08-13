@@ -45,6 +45,7 @@ import { StartAudioButton } from '@/components/agents-ui/start-audio-button';
 import { EduBuddyLogo } from '@/components/app/edu-buddy-logo';
 import { OutboundCallCard } from '@/components/app/outbound-call-card';
 import { HumanHelpDashboardCard } from '@/components/app/human-help-card';
+import { CallAnalyticsDashboardCard } from '@/components/app/call-analytics-card';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/shadcn/utils';
 
@@ -579,6 +580,11 @@ export function EduBuddyView({ appConfig }: EduBuddyViewProps) {
           {/* ================= Day 7: Human Help & Support Escalation Dashboard ================= */}
           <div className="w-full">
             <HumanHelpDashboardCard currentUserId="edubuddy_user_rahul" />
+          </div>
+
+          {/* ================= Day 8: Call Analytics Dashboard ================= */}
+          <div className="w-full">
+            <CallAnalyticsDashboardCard />
           </div>
 
           {/* ================= 6. "WHAT CAN EDUBUDDY DO?" (3 FEATURE CARDS) ================= */}

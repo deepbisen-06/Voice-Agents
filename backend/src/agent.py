@@ -44,6 +44,12 @@ try:
         save_human_escalation,
         get_human_escalations,
         check_duplicate_escalation,
+        record_call_start,
+        record_call_success,
+        record_call_failure,
+        finalize_call_record,
+        get_analytics_summary,
+        get_call_metrics,
     )
 except ImportError:
     try:
@@ -57,9 +63,19 @@ except ImportError:
             save_human_escalation,
             get_human_escalations,
             check_duplicate_escalation,
+            record_call_start,
+            record_call_success,
+            record_call_failure,
+            finalize_call_record,
+            get_analytics_summary,
+            get_call_metrics,
         )
     except ImportError:
         pass
+
+# Day 8 Active Call Tracking Registry
+ACTIVE_ROOM_CALLS: dict[str, str] = {}
+LAST_ACTIVE_CALL_ID: str | None = None
 
 
 @llm.function_tool()
@@ -125,6 +141,23 @@ async def end_call_session(reason: str = "completed") -> str:
     try:
         logger.info(f"[OUTBOUND] User requested call termination (reason: '{reason}')")
         logger.info("[OUTBOUND] Call ended")
+
+        # Day 8 Analytics: Record failure category if session terminated before exercise completion
+        cat = "incomplete_session"
+        r_lower = reason.lower()
+        if "busy" in r_lower:
+            cat = "user_busy"
+        elif "opt" in r_lower or "decline" in r_lower:
+            cat = "user_declined"
+
+        try:
+            for call_id in list(ACTIVE_ROOM_CALLS.values()):
+                record_call_failure(call_id, failure_category=cat)
+            if LAST_ACTIVE_CALL_ID:
+                record_call_failure(LAST_ACTIVE_CALL_ID, failure_category=cat)
+        except Exception as analytics_err:
+            logger.error(f"[ANALYTICS] Failed to record call failure: {analytics_err}")
+
         return json.dumps({"status": "ending_call", "reason": reason})
     except Exception as err:
         logger.error(f"[OUTBOUND ERROR] end_call_session failed: {err}")
@@ -327,6 +360,16 @@ async def score_spoken_answer(
             "data_source": "EduBuddy Spoken Evaluation Engine",
         }
         logger.info(f"[SCORE] Scored answer: {score_percentage}% ({grade})")
+
+        # Day 8 Analytics: Mark call successful upon valid exercise scoring & feedback delivery
+        try:
+            for room_name, call_id in list(ACTIVE_ROOM_CALLS.items()):
+                record_call_success(call_id, exercise_id=exercise_id)
+            if LAST_ACTIVE_CALL_ID:
+                record_call_success(LAST_ACTIVE_CALL_ID, exercise_id=exercise_id)
+        except Exception as analytics_err:
+            logger.error(f"[ANALYTICS] Failed to record call success: {analytics_err}")
+
         return json.dumps(result_payload)
 
     except Exception as err:
@@ -563,6 +606,15 @@ server.setup_fnc = prewarm
 
 @server.rtc_session(agent_name="my-agent")
 async def my_agent(ctx: JobContext):
+    import random
+    import time
+    from datetime import datetime, timezone
+
+    session_start_time = time.time()
+    date_str = datetime.now().strftime("%Y%m%d")
+    rand_suffix = random.randint(1000, 9999)
+    call_id = f"EDU-CALL-{date_str}-{rand_suffix}"
+
     logger.info(f"[OUTBOUND] Agent joined room: {ctx.room.name}")
     logger.info("[AGENT] Initializing database...")
     try:
@@ -598,6 +650,17 @@ async def my_agent(ctx: JobContext):
     # Check if participant joined via SIP / outbound call
     is_sip_participant = participant and participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
     is_outbound_call = is_sip_participant or "outbound" in ctx.room.name.lower()
+    channel = "sip" if is_outbound_call else "browser"
+
+    # Record Day 8 Call Start in call_analytics
+    try:
+        record_call_start(call_id=call_id, user_id=user_id, channel=channel)
+    except Exception as analytics_err:
+        logger.error(f"[ANALYTICS] Failed to record call start: {analytics_err}")
+
+    global LAST_ACTIVE_CALL_ID
+    LAST_ACTIVE_CALL_ID = call_id
+    ACTIVE_ROOM_CALLS[ctx.room.name] = call_id
 
     if is_outbound_call:
         logger.info("[OUTBOUND] Call connected")
@@ -805,40 +868,50 @@ Greet the student as a new learner:
             except Exception as e:
                 logger.error(f"[AGENT ERROR] Failed to switch to English TTS: {e}\n{traceback.format_exc()}")
 
-    # Start AgentSession with Assistant loaded with the retrieved memory!
-    await session.start(
-        agent=Assistant(instructions=instructions),
-        room=ctx.room,
-        room_options=room_io.RoomOptions(
-            audio_input=room_io.AudioInputOptions(
-                noise_cancellation=lambda params: (
-                    noise_cancellation.BVCTelephony()
-                    if params.participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
-                    else noise_cancellation.BVC()
+    try:
+        # Start AgentSession with Assistant loaded with the retrieved memory!
+        await session.start(
+            agent=Assistant(instructions=instructions),
+            room=ctx.room,
+            room_options=room_io.RoomOptions(
+                audio_input=room_io.AudioInputOptions(
+                    noise_cancellation=lambda params: (
+                        noise_cancellation.BVCTelephony()
+                        if params.participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
+                        else noise_cancellation.BVC()
+                    ),
                 ),
             ),
-        ),
-    )
+        )
 
-    logger.info("[AGENT] Session started successfully")
+        logger.info("[AGENT] Session started successfully")
 
-    # If this is an outbound practice call, generate the initial greeting immediately!
-    if is_outbound_call:
-        logger.info("[OUTBOUND] Agent greeting started")
-        logger.info("[OUTBOUND] Murf TTS generating greeting")
+        # If this is an outbound practice call, generate the initial greeting immediately!
+        if is_outbound_call:
+            logger.info("[OUTBOUND] Agent greeting started")
+            logger.info("[OUTBOUND] Murf TTS generating greeting")
 
-        if memory_record and memory_record.get("name"):
-            greeting_text = f"Hello {name}! This is EduBuddy, your AI learning companion. I'm calling for your scheduled daily practice. Last time we practiced {topics or 'vocabulary'}. Is this a good time to continue?"
-        else:
-            greeting_text = "Hello! This is EduBuddy, your AI learning companion. I'm calling for your scheduled daily learning practice. This call is designed to help you practice and improve your skills. If this is not a good time, you can simply tell me and we can stop."
+            if memory_record and memory_record.get("name"):
+                greeting_text = f"Hello {name}! This is EduBuddy, your AI learning companion. I'm calling for your scheduled daily practice. Last time we practiced {topics or 'vocabulary'}. Is this a good time to continue?"
+            else:
+                greeting_text = "Hello! This is EduBuddy, your AI learning companion. I'm calling for your scheduled daily learning practice. This call is designed to help you practice and improve your skills. If this is not a good time, you can simply tell me and we can stop."
 
+            try:
+                logger.info("[OUTBOUND] Murf response playing")
+                await session.say(greeting_text, add_to_chat_ctx=True)
+                logger.info("[OUTBOUND] Listening for user")
+                logger.info("[OUTBOUND] Conversation continuing")
+            except Exception as say_err:
+                logger.error(f"[OUTBOUND ERROR] Failed to generate/play greeting: {say_err}\n{traceback.format_exc()}")
+    finally:
+        # Day 8 Analytics: Finalize call record upon session disconnect
         try:
-            logger.info("[OUTBOUND] Murf response playing")
-            await session.say(greeting_text, add_to_chat_ctx=True)
-            logger.info("[OUTBOUND] Listening for user")
-            logger.info("[OUTBOUND] Conversation continuing")
-        except Exception as say_err:
-            logger.error(f"[OUTBOUND ERROR] Failed to generate/play greeting: {say_err}\n{traceback.format_exc()}")
+            duration = max(round(time.time() - session_start_time, 1), 0.0)
+            finalize_call_record(call_id=call_id, duration_seconds=duration)
+        except Exception as finalize_err:
+            logger.error(f"[ANALYTICS] Failed to finalize call record: {finalize_err}")
+        finally:
+            ACTIVE_ROOM_CALLS.pop(ctx.room.name, None)
 
 
 if __name__ == "__main__":
