@@ -11,6 +11,7 @@ from livekit.agents import (
     AgentSession,
     JobContext,
     JobProcess,
+    RunContext,
     cli,
     inference,
     llm,
@@ -24,6 +25,14 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 logger = logging.getLogger("agent")
 
 load_dotenv(".env.local")
+
+try:
+    from specialist import MathsSpecialistAgent
+except ImportError:
+    try:
+        from .specialist import MathsSpecialistAgent
+    except ImportError:
+        pass
 
 try:
     from prompt import SYSTEM_PROMPT
@@ -572,6 +581,60 @@ async def create_escalation(
         })
 
 
+@llm.function_tool()
+async def transfer_to_maths_specialist(
+    context: RunContext,
+    math_topic: str,
+    problem_summary: str,
+    reason: str = "math_practice_requested",
+) -> str:
+    """Transfer the student to the dedicated Maths Practice Specialist.
+
+    Use this tool when the student asks for:
+    - Math practice questions, drills, exercises, or quizzes.
+    - Step-by-step math problem solving, calculations, or arithmetic help.
+    - Algebra equations, geometry, fractions, decimals, or word problems.
+    - Math homework help or math formula explanations.
+
+    Do NOT use this tool for:
+    - General vocabulary, grammar, reading, or literature.
+    - Science concepts (e.g. photosynthesis, gravity).
+    - General chit-chat or platform questions.
+    """
+    logger.info(f"[HANDOFF] Tool called: math_topic='{math_topic}', problem_summary='{problem_summary}'")
+    try:
+        logger.info("[HANDOFF] Creating Maths Specialist")
+        specialist_agent = MathsSpecialistAgent(
+            math_topic=math_topic,
+            problem_summary=problem_summary,
+        )
+
+        session = getattr(context, "session", None)
+        if session is not None:
+            logger.info("[HANDOFF] Current session identified")
+            logger.info("[HANDOFF] Handoff API invoked")
+            session.update_agent(specialist_agent)
+
+            return json.dumps({
+                "status": "handoff_successful",
+                "specialist": "MathsSpecialistAgent",
+                "math_topic": math_topic,
+                "problem_summary": problem_summary,
+                "reason": reason,
+                "spoken_transition": "I will connect you to our maths specialist.",
+            })
+        else:
+            raise RuntimeError("No active AgentSession found in RunContext")
+    except Exception as err:
+        logger.error(f"[HANDOFF ERROR] {err}\n{traceback.format_exc()}")
+        return json.dumps({
+            "status": "error",
+            "error_type": "handoff_failed",
+            "message": str(err),
+            "spoken_fallback_message": "I couldn't connect you to the Maths Specialist right now, but I can still help you with this problem.",
+        })
+
+
 class Assistant(Agent):
     def __init__(self, instructions: str = SYSTEM_PROMPT) -> None:
         try:
@@ -590,6 +653,7 @@ class Assistant(Agent):
                 fetch_next_exercise,
                 score_spoken_answer,
                 create_escalation,
+                transfer_to_maths_specialist,
             ],
         )
 
